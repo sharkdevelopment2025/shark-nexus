@@ -6,6 +6,7 @@ import { html, raw, icon, money, date, dateTime, bytes } from '../lib/html.js';
 import { page, field, csrfField, badge, table, baseUrl } from '../views/layout.js';
 import { requirePermission, can, audit, token, sha256, PERMISSIONS, parseCookies, safeEqual } from '../lib/auth.js';
 import { getSettings, getPlans, HELP_CATEGORIES, CONTACT_TYPES } from './public.js';
+import { randomCode, normaliseCode } from '../lib/codes.js';
 import { thread, ticketMessages } from './account.js';
 import { stripeStatus, connectWebhook } from './billing.js';
 
@@ -19,6 +20,7 @@ const NAV = [
   ['/admin/subscriptions', 'Subscriptions', 'gem', 'billing'],
   ['/admin/payments', 'Payments', 'receipt', 'billing'],
   ['/admin/pricing', 'Pricing', 'tag', 'billing'],
+  ['/admin/codes', 'Redeem codes', 'gift', 'billing'],
   ['/admin/tickets', 'Tickets', 'ticket', 'support'],
   ['/admin/messages', 'Contact inbox', 'mail', 'support'],
   ['/admin/content', 'Site content', 'file-text', 'content'],
@@ -41,13 +43,16 @@ const back = (res, url, type, text) => { res.flash(type, text); res.redirect(303
 const id = (req) => { const n = Number(req.params.id); return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : 0; };
 const stat = (label, value, note) => html`<div class="card stat"><small>${label}</small><b>${value}</b>${note ? html`<span class="muted">${note}</span>` : ''}</div>`;
 const ACTIVE = "('active','trialing','past_due')";
+// everyone on a paid plan, whether they pay for it or redeemed a code
+const HOLDERS = `SELECT user_id, plan FROM subscriptions WHERE status IN ${ACTIVE} UNION SELECT user_id, plan FROM redemptions WHERE ends_at > now()`;
 
 router.get('/admin', async (req, res) => {
   const [u, s, rev, t, recent] = await Promise.all([
     one(`SELECT count(*)::int total, count(*) FILTER (WHERE created_at > now()-interval '7 days')::int week, count(*) FILTER (WHERE created_at > now()-interval '30 days')::int AS month,
       count(*) FILTER (WHERE status='suspended')::int suspended,
-      count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.user_id=users.id AND s.status IN ${ACTIVE}))::int free FROM users`),
-    one(`SELECT count(*)::int active, count(DISTINCT user_id) FILTER (WHERE plan='pro')::int pro, count(DISTINCT user_id) FILTER (WHERE plan='community')::int community,
+      count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM (${HOLDERS}) h WHERE h.user_id=users.id))::int free FROM users`),
+    one(`SELECT count(*)::int active,
+      (SELECT count(DISTINCT user_id)::int FROM (${HOLDERS}) h WHERE plan='pro') pro, (SELECT count(DISTINCT user_id)::int FROM (${HOLDERS}) h WHERE plan='community') community,
       coalesce(sum(CASE WHEN billing_interval='year' THEN amount_pence/12.0 ELSE amount_pence END) FILTER (WHERE status IN ('active','past_due') AND NOT cancel_at_period_end),0)::int mrr
       FROM subscriptions WHERE status IN ${ACTIVE}`),
     one(`SELECT coalesce(sum(amount_pence) FILTER (WHERE status='paid'),0)::bigint AS total, coalesce(sum(amount_pence) FILTER (WHERE status='paid' AND created_at > now()-interval '30 days'),0)::bigint AS month,
@@ -70,7 +75,7 @@ router.get('/admin/users', requirePermission('users'), async (req, res) => {
   const pageNo = Math.min(Math.max(Number.parseInt(req.query.page, 10) || 1, 1), 100000);
   const like = `%${term.replace(/[\\%_]/g, '\\$&')}%`;
   const users = await q(`SELECT u.id, u.email, u.status, u.role, u.created_at, p.username,
-      (SELECT plan FROM subscriptions s WHERE s.user_id=u.id AND s.status IN ${ACTIVE} ORDER BY created_at DESC LIMIT 1) plan
+      (SELECT plan FROM (${HOLDERS}) h WHERE h.user_id=u.id ORDER BY (plan='community') DESC LIMIT 1) plan
     FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.email ILIKE $1 OR p.username ILIKE $1 OR p.display_name ILIKE $1 ORDER BY u.created_at DESC LIMIT 26 OFFSET $2`, [like, (pageNo - 1) * 25]);
   render(req, res, 'Users', html`<h1>User management</h1>
     <form class="search" role="search"><label class="sr" for="q">Search users</label>${icon('search')}<input id="q" name="q" type="search" value="${term}" placeholder="Email, username or name"><button class="btn">Search</button></form>
@@ -81,10 +86,11 @@ router.get('/admin/users', requirePermission('users'), async (req, res) => {
 const findUser = (uid) => one('SELECT u.*, p.username, p.display_name, p.bio, p.country FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1', [uid]);
 
 async function userView(req, res, u, resetLink) {
-  const [subs, payments, tickets] = await Promise.all([
+  const [subs, payments, tickets, redeemed] = await Promise.all([
     q('SELECT * FROM subscriptions WHERE user_id=$1 ORDER BY created_at DESC', [u.id]),
     q('SELECT * FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20', [u.id]),
     q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 20', [u.id]),
+    q('SELECT r.*, c.code FROM redemptions r JOIN redeem_codes c ON c.id=r.code_id WHERE r.user_id=$1 ORDER BY r.created_at DESC', [u.id]),
   ]);
   render(req, res, u.username, html`<p class="crumbs"><a href="/admin/users">Users</a> / ${u.username}</p>
     <div class="title-row"><h1>${u.display_name}</h1>${badge(u.status)}</div>
@@ -96,6 +102,7 @@ async function userView(req, res, u, resetLink) {
           <form method="post" action="/admin/users/${u.id}/reset">${csrfField(res)}<button class="btn ghost">Create password reset link</button></form>`}
       </div></div>
     <h2>Subscriptions</h2>${table(['Plan', 'Billing', 'Status', 'Amount', 'Period end'], subs.map((s) => [s.plan, s.billing_interval, badge(s.status), money(s.amount_pence), date(s.current_period_end)]), 'No subscriptions.')}
+    <h2>Redeemed codes</h2>${table(['Code', 'Plan', 'Redeemed', 'Access until'], redeemed.map((r) => [r.code, r.plan, date(r.created_at), date(r.ends_at)]), 'No codes redeemed.')}
     <h2>Payments</h2>${table(['Date', 'Amount', 'Status'], payments.map((p) => [date(p.created_at), money(p.amount_pence), badge(p.status)]), 'No payments.')}
     <h2>Tickets</h2>${table(['Subject', 'Status'], tickets.map((t) => [can(req.user, 'support') ? html`<a href="/admin/tickets/${t.id}">${t.subject}</a>` : t.subject, badge(t.status)]), 'No tickets.')}`);
 }
@@ -209,6 +216,60 @@ router.post('/admin/pricing/:plan', requirePermission('billing'), async (req, re
   await q('UPDATE plans SET name=$1, tagline=$2, monthly_pence=$3, annual_pence=$4, features=$5 WHERE id=$6', [clean(req.body.name, 40, p.name), clean(req.body.tagline, 120, p.tagline), monthly, annual, clean(req.body.features, 2000, p.features), p.id]);
   await audit(req, 'pricing.update', `${p.id}: ${money(monthly)}/month, ${money(annual)}/year`);
   back(res, '/admin/pricing', 'success', 'Pricing saved.');
+});
+
+/* ---------- redeem codes ---------- */
+router.get('/admin/codes', requirePermission('billing'), async (req, res) => {
+  const [plans, codes, used] = await Promise.all([
+    getPlans(),
+    q(`SELECT c.*, p.name AS plan_name, (c.expires_at IS NOT NULL AND c.expires_at <= now()) AS expired FROM redeem_codes c JOIN plans p ON p.id=c.plan ORDER BY c.id DESC LIMIT 300`),
+    q('SELECT r.*, c.code, u.email FROM redemptions r JOIN redeem_codes c ON c.id=r.code_id JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 100'),
+  ]);
+  const state = (c) => (!c.active ? 'disabled' : c.expired ? 'expired' : c.uses >= c.max_uses ? 'used up' : 'active');
+  render(req, res, 'Redeem codes', html`<h1>Redeem codes</h1><p class="muted">Members enter a code on their Subscription page to get a paid plan for free, for the number of days you choose.</p>
+    <form class="card" method="post" action="/admin/codes">${csrfField(res)}<h2>Create codes</h2>
+      <div class="two">${field('Plan', 'plan', { options: plans.filter((p) => p.id !== 'free').map((p) => [p.id, p.name]) })}${field('Days of access', 'days', { type: 'number', value: 30, required: true })}
+      ${field('How many codes', 'quantity', { type: 'number', value: 1, required: true, hint: 'Up to 100 at once' })}${field('People who can use each code', 'max_uses', { type: 'number', value: 1, required: true })}
+      ${field('Your own code (optional)', 'code', { max: 40, hint: 'Leave blank for a random code. Only when making one.' })}${field('Last day it can be redeemed (optional)', 'expires', { type: 'date' })}</div>
+      ${field('Note (only admins see this)', 'note', { max: 120 })}
+      <button class="btn">${icon('plus')} Create</button></form>
+    <h2>Codes</h2>${table(['Code', 'Plan', 'Days', 'Used', 'Expires', 'Note', 'Status', ''], codes.map((c) => [html`<code>${c.code}</code>`, c.plan_name, c.days, `${c.uses} of ${c.max_uses}`, c.expires_at ? date(c.expires_at) : 'Never', c.note, badge(state(c)),
+      html`<form method="post" action="/admin/codes/${c.id}/toggle">${csrfField(res)}<button class="btn sm ghost">${c.active ? 'Disable' : 'Enable'}</button></form>`]), 'No codes yet.')}
+    <p class="muted">Disabling a code stops new redemptions. People who already used it keep their time.</p>
+    <h2>Recent redemptions</h2>${table(['When', 'Member', 'Code', 'Access until'], used.map((r) => [dateTime(r.created_at), html`<a href="/admin/users/${r.user_id}">${r.email}</a>`, r.code, date(r.ends_at)]), 'Nobody has redeemed a code yet.')}`);
+});
+
+router.post('/admin/codes', requirePermission('billing'), async (req, res) => {
+  const b = req.body;
+  const fail = (text) => back(res, '/admin/codes', 'error', text);
+  const whole = (v, max) => (/^\d{1,6}$/.test(String(v || '').trim()) && Number(v) >= 1 && Number(v) <= max ? Number(v) : 0);
+  const days = whole(b.days, 3650), quantity = whole(b.quantity, 100), maxUses = whole(b.max_uses, 100000);
+  if (!days || !quantity || !maxUses) return fail('Use 1–3650 days, 1–100 codes and 1–100000 people per code.');
+  const plan = await one("SELECT id FROM plans WHERE id=$1 AND id<>'free'", [String(b.plan)]);
+  if (!plan) return fail('Choose a plan.');
+  const own = normaliseCode(b.code);
+  if (own && (quantity > 1 || !/^[A-Z0-9-]{6,40}$/.test(own))) return fail('Your own code needs 6–40 letters, numbers or dashes, and only one can be made at a time.');
+  let expires = null;
+  if (b.expires) {
+    expires = new Date(`${b.expires}T23:59:59Z`);
+    if (Number.isNaN(expires.getTime()) || expires < new Date()) return fail('The last redeem day must be today or later.');
+  }
+  const made = [];
+  for (let i = 0; i < quantity; i++) {
+    const row = await one('INSERT INTO redeem_codes (code, plan, days, max_uses, note, expires_at) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (code) DO NOTHING RETURNING code',
+      [own || randomCode(), plan.id, days, maxUses, String(b.note || '').trim().slice(0, 120), expires]);
+    if (row) made.push(row.code);
+  }
+  if (!made.length) return fail('That code already exists.');
+  await audit(req, 'codes.create', `${made.length} × ${plan.id}, ${days} days`);
+  back(res, '/admin/codes', 'success', made.length === 1 ? `Code created: ${made[0]}` : `${made.length} codes created. They are at the top of the list.`);
+});
+
+router.post('/admin/codes/:id/toggle', requirePermission('billing'), async (req, res, next) => {
+  const c = await one('UPDATE redeem_codes SET active = NOT active WHERE id=$1 RETURNING code, active', [id(req)]);
+  if (!c) return next();
+  await audit(req, c.active ? 'codes.enable' : 'codes.disable', c.code);
+  back(res, '/admin/codes', 'success', c.active ? 'Code enabled.' : 'Code disabled.');
 });
 
 /* ---------- support ---------- */

@@ -4,6 +4,7 @@ import { html, icon, money, date, dateTime } from '../lib/html.js';
 import { page, field, csrfField, badge, table } from '../views/layout.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, passwordProblem, startSession, requireUser, rateLimit, token, sha256, safeEqual, setCookie, PERMISSIONS, audit } from '../lib/auth.js';
 import { latestDownload } from './public.js';
+import { activeVoucher } from '../lib/codes.js';
 
 export const router = Router();
 
@@ -177,14 +178,15 @@ export const activeSubscription = (userId) => one(`SELECT s.*, p.name AS plan_na
   WHERE s.user_id=$1 AND s.status NOT IN ('canceled','incomplete_expired') ORDER BY (s.status IN ('active','trialing')) DESC, s.created_at DESC LIMIT 1`, [userId]);
 
 router.get('/dashboard', requireUser, async (req, res) => {
-  const [sub, latest, counts, tickets] = await Promise.all([
+  const [sub, latest, counts, tickets, voucher] = await Promise.all([
     activeSubscription(req.user.id), latestDownload(),
     one(`SELECT count(*) FILTER (WHERE status<>'closed')::int AS open, count(*)::int AS total FROM tickets WHERE user_id=$1`, [req.user.id]),
     q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 4', [req.user.id]),
+    activeVoucher(req.user.id),
   ]);
   render(req, res, 'Dashboard', html`<h1>Welcome, ${req.user.display_name}</h1>
     <div class="grid three">
-      <a class="card stat" href="/account/subscription"><small>Current plan</small><b>${sub?.plan_name || 'Free'}</b><span class="muted">${sub ? `${sub.cancel_at_period_end ? 'Ends' : 'Renews'} ${date(sub.current_period_end)}` : 'Upgrade any time'}</span></a>
+      <a class="card stat" href="/account/subscription"><small>Current plan</small><b>${sub?.plan_name || voucher?.plan_name || 'Free'}</b><span class="muted">${sub ? `${sub.cancel_at_period_end ? 'Ends' : 'Renews'} ${date(sub.current_period_end)}` : voucher ? `Code access until ${date(voucher.ends_at)}` : 'Upgrade or redeem a code'}</span></a>
       <a class="card stat" href="/account/tickets"><small>Open tickets</small><b>${counts.open}</b><span class="muted">${counts.total} in total</span></a>
       <a class="card stat" href="/account/downloads"><small>Desktop app</small><b>${latest ? `v${latest.version}` : 'Coming soon'}</b><span class="muted">Windows x64</span></a>
     </div>
