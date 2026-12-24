@@ -185,6 +185,26 @@ CREATE TABLE IF NOT EXISTS settings (
   key text PRIMARY KEY,
   value text NOT NULL
 );
+CREATE TABLE IF NOT EXISTS redeem_codes (
+  id serial PRIMARY KEY,
+  code text UNIQUE NOT NULL,
+  plan text NOT NULL REFERENCES plans,
+  days int NOT NULL,
+  max_uses int NOT NULL DEFAULT 1,
+  uses int NOT NULL DEFAULT 0,
+  note text NOT NULL DEFAULT '',
+  active boolean NOT NULL DEFAULT true,
+  expires_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS redemptions (
+  code_id int NOT NULL REFERENCES redeem_codes,
+  user_id int NOT NULL REFERENCES users ON DELETE CASCADE,
+  plan text NOT NULL,
+  ends_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (code_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS audit_logs (
   id serial PRIMARY KEY,
   actor_id int,

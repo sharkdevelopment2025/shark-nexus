@@ -239,6 +239,37 @@ test('Stripe checkout, cancel, resume, change and webhooks', async () => {
   assert.equal((await owner('/admin/subscriptions?status=canceled')).status, 200);
 });
 
+test('redeem codes: create, redeem once, limits and disabling', async () => {
+  const member = browser();
+  await member('/register');
+  await member.post('/register', { username: 'gifted', email: 'gifted@example.com', password: PASSWORD, terms: 'on' });
+  assert.equal((await member.post('/admin/codes', { plan: 'pro', days: '30', quantity: '1', max_uses: '1' })).status, 403);
+  await owner.post('/admin/codes', { plan: 'pro', days: '30', quantity: '3', max_uses: '1' });
+  await owner.post('/admin/codes', { plan: 'pro', days: '10', quantity: '1', max_uses: '5', code: 'launch-2027' });
+  await owner.post('/admin/codes', { plan: 'free', days: '10', quantity: '1', max_uses: '1' });
+  const codes = await q('SELECT * FROM redeem_codes ORDER BY id');
+  assert.equal(codes.length, 4);
+  assert.match(codes[0].code, /^SNX-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  const redeem = async (who, code) => { await who.post('/billing/redeem', { code }); return (await who('/account/subscription')).text; };
+  assert.match(await redeem(member, ` ${codes[0].code.toLowerCase()} `), /Free access from a redeem code/);
+  await redeem(member, codes[0].code);
+  await redeem(member, 'LAUNCH-2027');
+  await redeem(member, 'NOT-A-CODE');
+  const mine = () => one("SELECT count(*)::int n, round(extract(epoch FROM max(ends_at) - now()) / 86400)::int days FROM redemptions r JOIN users u ON u.id=r.user_id WHERE u.email='gifted@example.com'");
+  assert.deepEqual(await mine(), { n: 2, days: 40 });
+  const other = browser();
+  await other('/register');
+  await other.post('/register', { username: 'late', email: 'late@example.com', password: PASSWORD, terms: 'on' });
+  await redeem(other, codes[0].code);
+  await owner.post(`/admin/codes/${codes[1].id}/toggle`);
+  await redeem(other, codes[1].code);
+  assert.equal((await one("SELECT count(*)::int n FROM redemptions r JOIN users u ON u.id=r.user_id WHERE u.email='late@example.com'")).n, 0);
+  assert.match((await member('/dashboard')).text, /Code access until/);
+  assert.match((await owner('/admin/codes')).text, /gifted@example\.com/);
+  assert.match((await owner('/admin')).text, /Nexus Pro users/);
+  assert.equal((await owner('/admin/users')).status, 200);
+});
+
 test('suspend, reinstate and admin reset link', async () => {
   await owner.post(`/admin/users/${userId}/status`, { status: 'suspended' });
   assert.equal((await user('/dashboard')).status, 303);

@@ -3,10 +3,11 @@ import express, { Router } from 'express';
 import Stripe from 'stripe';
 import { q, one } from '../db.js';
 import { html, icon, money, date } from '../lib/html.js';
-import { page, csrfField, badge, baseUrl } from '../views/layout.js';
+import { page, csrfField, badge, baseUrl, field } from '../views/layout.js';
 import { requireUser, rateLimit } from '../lib/auth.js';
 import { accountNav, activeSubscription } from './account.js';
 import { getPlans } from './public.js';
+import { activeVoucher, redeemCode } from '../lib/codes.js';
 
 let client;
 export function stripe() {
@@ -158,14 +159,14 @@ router.get('/account/subscription', requireUser, async (req, res) => {
       }
     } catch (e) { console.error('stripe: confirm checkout:', e.message); }
   }
-  const [sub, plans] = await Promise.all([activeSubscription(req.user.id), getPlans()]);
+  const [sub, plans, voucher] = await Promise.all([activeSubscription(req.user.id), getPlans(), activeVoucher(req.user.id)]);
   const options = plans.filter((p) => p.id !== 'free').flatMap((p) => [['month', p.monthly_pence], ['year', p.annual_pence]].map(([interval, pence]) => ({ p, interval, pence })))
     .filter((o) => sub && !(o.p.id === sub.plan && o.interval === sub.billing_interval));
   page(req, res, {
     title: 'Subscription', noindex: true, side: accountNav(req),
     body: html`<h1>Subscription management</h1>
       ${!stripe() ? html`<p class="notice">${icon('info')} <span>Online payments are not set up yet, so plans cannot be bought or changed.</span></p>` : ''}
-      <div class="card"><small class="muted">Current plan</small><h2>${sub?.plan_name || 'Free'} ${sub ? badge(sub.status) : ''}</h2>
+      <div class="card"><small class="muted">Current plan</small><h2>${sub?.plan_name || voucher?.plan_name || 'Free'} ${sub ? badge(sub.status) : ''}</h2>
         ${sub ? html`<p>${money(sub.amount_pence)} per ${sub.billing_interval}. ${sub.cancel_at_period_end ? html`<strong>Cancelled: access ends ${date(sub.current_period_end)}.</strong>` : `Renews ${date(sub.current_period_end)}.`}</p>
           ${['past_due', 'unpaid', 'incomplete'].includes(sub.status) ? html`<p class="notice">${icon('triangle-alert')} <span>Your last payment failed. Update your payment method to keep your plan.</span></p>` : ''}
           <div class="actions left">
@@ -174,12 +175,26 @@ router.get('/account/subscription', requireUser, async (req, res) => {
               ? html`<form method="post" action="/billing/resume">${csrfField(res)}<button class="btn">Resume subscription</button></form>`
               : html`<form method="post" action="/billing/cancel" data-confirm="Cancel at the end of the current billing period?">${csrfField(res)}<button class="btn danger">Cancel subscription</button></form>`}
           </div>`
+        : voucher ? html`<p>Free access from a redeem code until ${date(voucher.ends_at)}.</p>`
         : html`<p class="muted">You are on the Free plan.</p><a class="btn" href="/pricing">${icon('gem')} See paid plans</a>`}</div>
+      ${sub ? '' : html`<form class="card" method="post" action="/billing/redeem">${csrfField(res)}<h2>Redeem a code</h2>
+        ${field('Code', 'code', { required: true, max: 60, placeholder: 'SNX-XXXX-XXXX-XXXX' })}<button class="btn">${icon('gift')} Redeem</button></form>`}
       ${sub && !sub.cancel_at_period_end && ['active', 'trialing'].includes(sub.status) ? html`<h2>Change plan</h2><p class="muted">Changes apply now. Stripe charges or credits the difference for the time left.</p>
         <div class="grid two">${options.map((o) => html`<form class="card" method="post" action="/billing/change" data-confirm="Change to ${o.p.name}, billed per ${o.interval}?">${csrfField(res)}<input type="hidden" name="plan" value="${o.p.id}"><input type="hidden" name="interval" value="${o.interval}">
           <h3>${o.p.name}</h3><p>${money(o.pence)} per ${o.interval}</p><button class="btn ghost">Switch</button></form>`)}</div>` : ''}
       <p><a class="link" href="/account/payments">View payment history ${icon('arrow-right')}</a></p>`,
   });
+});
+
+router.post('/billing/redeem', requireUser, rateLimit('redeem', 10, 600_000), async (req, res) => {
+  // a paid plan is already running, so keep the code unused for later
+  if (await activeSubscription(req.user.id)) res.flash('error', 'You already have a paid subscription. Your code will still work after it ends.');
+  else {
+    const result = await redeemCode(req.user.id, req.body.code);
+    if (result.error) res.flash('error', result.error);
+    else res.flash('success', `Code redeemed. You have ${result.planName} until ${date(result.endsAt)}.`);
+  }
+  res.redirect(303, '/account/subscription');
 });
 
 // Shared guard for actions on the signed-in user's own subscription.
