@@ -31,6 +31,11 @@ app.use((req, res, next) => {
 const assets = { maxAge: process.env.NODE_ENV === 'production' ? '1h' : 0 };
 app.use(express.static(path.join(root, 'public'), assets));
 
+// A Vercel copy with no database of its own forwards visitors to the main site instead of showing an error.
+if (process.env.VERCEL && !process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
+  app.use((req, res) => res.redirect(307, `https://shark-nexus-production.up.railway.app${req.originalUrl}`));
+}
+
 // Create tables on first use (serverless functions have no start-up step). A failure is retried on the next request.
 let ready;
 const ensureDatabase = () => (ready ||= migrate().catch((e) => { ready = undefined; throw e; }));
