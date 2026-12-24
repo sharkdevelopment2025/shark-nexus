@@ -5,6 +5,8 @@ import { page, pageHead, prose, field, csrfField, baseUrl } from '../views/layou
 import { chatMock, voiceMock, videoMock, modMock, themeMock } from '../views/mockups.js';
 import { rateLimit } from '../lib/auth.js';
 
+const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
+
 export const router = Router();
 
 export const getSettings = async () => Object.fromEntries((await q('SELECT key, value FROM settings')).map((r) => [r.key, r.value]));
@@ -28,7 +30,7 @@ export function planCards(req, res, plans) {
     <div class="grid three plans">${plans.map((p) => {
       const saving = p.monthly_pence * 12 - p.annual_pence;
       const cta = (interval) => !paid(p)
-        ? html`<a class="btn ghost block" href="${req.user ? '/download' : '/register'}">${req.user ? 'Download the app' : 'Get started free'}</a>`
+        ? html`<a class="btn ghost block" href="${req.user ? DOWNLOAD_URL : '/register'}">${req.user ? 'Download the app' : 'Get started free'}</a>`
         : html`<form method="post" action="/billing/checkout">${csrfField(res)}<input type="hidden" name="plan" value="${p.id}"><input type="hidden" name="interval" value="${interval}"><button class="btn block">Upgrade to ${p.name}</button></form>`;
       return html`<article class="card plan ${p.id === 'pro' ? 'featured' : ''}">
         ${p.id === 'pro' ? html`<span class="tag">Popular</span>` : ''}
@@ -44,7 +46,7 @@ export function planCards(req, res, plans) {
 const cta = (req) => html`<section class="cta"><div class="wrap card glow">
   <img src="/img/icon.webp" alt="Shark Nexus icon" width="180" height="180" loading="lazy">
   <div><h2>Ready to dive in?</h2><p class="lead">Claim your username and bring your crew together.</p>
-  <div class="actions">${req.user ? html`<a class="btn" href="/dashboard">Open your dashboard</a>` : html`<a class="btn" href="/register">Create account</a>`}<a class="btn ghost" href="/download">Download Shark Nexus</a></div></div></div></section>`;
+  <div class="actions">${req.user ? html`<a class="btn" href="/dashboard">Open your dashboard</a>` : html`<a class="btn" href="/register">Create account</a>`}<a class="btn ghost" href="${DOWNLOAD_URL}">Download Shark Nexus</a></div></div></div></section>`;
 
 router.get('/', async (req, res) => {
   const [s, plans, features] = await Promise.all([getSettings(), getPlans(), q('SELECT * FROM features WHERE published ORDER BY position, id LIMIT 8')]);
@@ -60,7 +62,7 @@ router.get('/', async (req, res) => {
       <p class="eyebrow">By Shark Gaming Technologies</p>
       <h1>${lines.map((l) => html`<span>${l.trim()} </span>`)}</h1>
       <p class="lead">${s.hero_subtitle}</p>
-      <div class="actions"><a class="btn lg" href="/download">${icon('download')} Download Shark Nexus</a><a class="btn lg ghost" href="/features">Explore Features</a><a class="btn lg ghost" href="${req.user ? '/dashboard' : '/register'}">${req.user ? 'Your Dashboard' : 'Create Account'}</a></div>
+      <div class="actions"><a class="btn lg" href="${DOWNLOAD_URL}">${icon('download')} Download Shark Nexus</a><a class="btn lg ghost" href="/features">Explore Features</a><a class="btn lg ghost" href="${req.user ? '/dashboard' : '/register'}">${req.user ? 'Your Dashboard' : 'Create Account'}</a></div>
       <div class="hero-mock">${chatMock()}<p class="caption">Illustrative interface preview</p></div>
     </div></section>
     <section><div class="wrap center"><p class="eyebrow">The platform</p><h2>${s.showcase_title}</h2><p class="lead">${s.showcase_intro}</p>
@@ -139,8 +141,7 @@ router.get('/download', async (req, res) => {
             ? html`<p>Version <strong>${latest.version}</strong> · released ${date(latest.created_at)}${latest.size ? ` · ${bytes(latest.size)}` : ''}</p>
               <a class="btn lg block" href="/download/windows/${latest.id}" rel="nofollow">${icon('download')} Download for Windows</a>
               ${latest.sha256 ? html`<p class="muted hash">SHA-256: <code>${latest.sha256}</code></p>` : ''}`
-            : html`<p class="notice">${icon('clock')} <span><strong>The installer has not been released yet.</strong> This page will offer the download as soon as the first version is published.</span></p>
-              <a class="btn block ghost" href="${req.user ? '/dashboard' : '/register'}">${req.user ? 'Go to your dashboard' : 'Create your account while you wait'}</a>`}
+            : html`<a class="btn lg block" href="${DOWNLOAD_URL}">${icon('download')} Download for Windows</a>`}
         </div><div>${chatMock()}<p class="caption">Illustrative interface preview</p></div></section>
         <section class="split top"><div class="card"><h2>${icon('list-checks')} System requirements</h2>${prose(s.system_requirements)}</div>
           <div class="card"><h2>${icon('package-open')} Installation instructions</h2>${prose(s.install_instructions)}</div></section>
