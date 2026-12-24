@@ -1,12 +1,28 @@
 import pg from 'pg';
 import { seed } from './seed.js';
 
-const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+// values pasted into a dashboard often keep their surrounding quotes or spaces
+const connectionString = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim().replace(/^(["'])(.*)\1$/, '$2');
 if (!connectionString) console.error('DATABASE_URL is not set. Locally: `docker compose up -d` and copy .env.example to .env.');
 
 // each serverless instance keeps only a few connections
 export const pool = new pg.Pool({ connectionString, max: process.env.VERCEL ? 3 : 10, idleTimeoutMillis: process.env.VERCEL ? 5000 : 30000 });
 pool.on('error', (e) => console.error('postgres pool error:', e.message));
+
+// A plain explanation of a failed connection, safe to show visitors: it never includes the address or password.
+export function databaseProblem(error) {
+  if (!connectionString) return 'No database is connected. Add a Postgres DATABASE_URL in your hosting settings, then redeploy.';
+  let host;
+  try {
+    const url = new URL(connectionString);
+    if (/^postgres(ql)?:$/.test(url.protocol)) host = url.hostname;
+  } catch { /* reported below */ }
+  if (!host) return 'DATABASE_URL is not a Postgres address. It should start with postgresql://';
+  if (process.env.VERCEL && (host.endsWith('.railway.internal') || host === 'localhost' || host === '127.0.0.1')) {
+    return 'DATABASE_URL points to a private address that Vercel cannot reach. Use a hosted Postgres such as Neon, then redeploy.';
+  }
+  return `The database connection failed (${error.code || 'no error code'}). Check DATABASE_URL, then redeploy.`;
+}
 
 export const q = async (text, params) => (await pool.query(text, params)).rows;
 export const one = async (text, params) => (await q(text, params))[0] ?? null;
