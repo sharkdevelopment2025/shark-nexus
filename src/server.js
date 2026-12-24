@@ -2,7 +2,7 @@ import express from 'express';
 import compression from 'compression';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { migrate, one, q } from './db.js';
+import { migrate, one, q, databaseProblem } from './db.js';
 import { html, icon } from './lib/html.js';
 import { page } from './views/layout.js';
 import { loadUser, parseCookies, setCookie, token, safeEqual } from './lib/auth.js';
@@ -36,7 +36,7 @@ let ready;
 const ensureDatabase = () => (ready ||= migrate().catch((e) => { ready = undefined; throw e; }));
 app.use((req, res, next) => ensureDatabase().then(() => next(), (e) => {
   console.error('database unavailable:', e.message);
-  res.status(503).type('text').send('Shark Nexus is temporarily unavailable. Please try again shortly.');
+  res.status(503).type('text').send(`Shark Nexus is temporarily unavailable. ${databaseProblem(e)}`);
 }));
 
 // Stripe needs the raw body, so it is mounted before any body parsing or CSRF checks
