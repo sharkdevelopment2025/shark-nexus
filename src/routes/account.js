@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { q, one, pool } from '../db.js';
-import { html, icon, money, date, dateTime } from '../lib/html.js';
+import { html, icon, date, dateTime } from '../lib/html.js';
 import { page, field, csrfField, badge, table } from '../views/layout.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, passwordProblem, startSession, requireUser, rateLimit, token, sha256, safeEqual, setCookie, PERMISSIONS, audit } from '../lib/auth.js';
 import { latestDownload, DOWNLOAD_URL } from './public.js';
-import { activeVoucher } from '../lib/codes.js';
+import { activeVoucher, redeemCode } from '../lib/codes.js';
 import { nexusReady } from '../lib/nexus.js';
 
 export const router = Router();
@@ -173,26 +173,23 @@ router.post('/reset/:token', rateLimit('reset', 10, 600_000), async (req, res, n
 
 export const accountNav = (req) => {
   const items = [['/dashboard', 'Overview', 'layout-dashboard'], ['/account/settings', 'Account settings', 'settings'], ['/account/security', 'Security', 'shield'], ['/account/connections', 'Connections', 'link'],
-    ['/account/subscription', 'Subscription', 'gem'], ['/account/payments', 'Payment history', 'receipt'], ['/account/downloads', 'Downloads', 'download'], ['/account/tickets', 'Support tickets', 'ticket']];
+    ['/account/redeem', 'Redeem a code', 'gift'], ['/account/downloads', 'Downloads', 'download'], ['/account/tickets', 'Support tickets', 'ticket']];
   return html`<aside class="side"><div class="who"><span class="av" style="--h:265">${req.user.display_name[0]?.toUpperCase()}</span><div><b>${req.user.display_name}</b><small>@${req.user.username}</small></div></div>
     <nav aria-label="Account">${items.map(([h, l, i]) => html`<a href="${h}" class="${req.originalUrl.split('?')[0] === h || (h !== '/dashboard' && req.originalUrl.startsWith(`${h}/`)) ? 'on' : ''}">${icon(i)} ${l}</a>`)}</nav></aside>`;
 };
 
 const render = (req, res, title, body) => page(req, res, { title, noindex: true, side: accountNav(req), body });
 
-export const activeSubscription = (userId) => one(`SELECT s.*, p.name AS plan_name FROM subscriptions s LEFT JOIN plans p ON p.id=s.plan
-  WHERE s.user_id=$1 AND s.status NOT IN ('canceled','incomplete_expired') ORDER BY (s.status IN ('active','trialing')) DESC, s.created_at DESC LIMIT 1`, [userId]);
-
 router.get('/dashboard', requireUser, async (req, res) => {
-  const [sub, latest, counts, tickets, voucher] = await Promise.all([
-    activeSubscription(req.user.id), latestDownload(),
+  const [latest, counts, tickets, voucher] = await Promise.all([
+    latestDownload(),
     one(`SELECT count(*) FILTER (WHERE status<>'closed')::int AS open, count(*)::int AS total FROM tickets WHERE user_id=$1`, [req.user.id]),
     q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 4', [req.user.id]),
     activeVoucher(req.user.id),
   ]);
   render(req, res, 'Dashboard', html`<h1>Welcome, ${req.user.display_name}</h1>
     <div class="grid three">
-      <a class="card stat" href="/account/subscription"><small>Current plan</small><b>${sub?.plan_name || voucher?.plan_name || 'Free'}</b><span class="muted">${sub ? `${sub.cancel_at_period_end ? 'Ends' : 'Renews'} ${date(sub.current_period_end)}` : voucher ? `Code access until ${date(voucher.ends_at)}` : 'Redeem a code'}</span></a>
+      <a class="card stat" href="/account/redeem"><small>Redeem codes</small><b>${voucher?.plan_name || 'None'}</b><span class="muted">${voucher ? `Code access until ${date(voucher.ends_at)}` : 'Redeem a code'}</span></a>
       <a class="card stat" href="/account/tickets"><small>Open tickets</small><b>${counts.open}</b><span class="muted">${counts.total} in total</span></a>
       <a class="card stat" href="${latest ? '/account/downloads' : DOWNLOAD_URL}"><small>Desktop app</small><b>${latest ? `v${latest.version}` : 'Out now'}</b><span class="muted">Windows x64</span></a>
     </div>
@@ -283,12 +280,24 @@ router.post('/account/sessions/revoke', requireUser, async (req, res) => {
   res.redirect(303, '/account/security');
 });
 
-router.get('/account/payments', requireUser, async (req, res) => {
-  const payments = await q('SELECT * FROM payments WHERE user_id=$1 ORDER BY created_at DESC', [req.user.id]);
-  render(req, res, 'Payment history', html`<h1>Payment history</h1>
-    ${table(['Date', 'Description', 'Amount', 'Status', 'Invoice'], payments.map((p) => [date(p.created_at), p.description, money(p.amount_pence), badge(p.status),
-      p.hosted_url ? html`<a href="${p.hosted_url}" rel="noopener">View</a>` : '—']), 'No payments yet.')}`);
+router.get('/account/redeem', requireUser, async (req, res) => {
+  const voucher = await activeVoucher(req.user.id);
+  render(req, res, 'Redeem a code', html`<h1>Redeem a code</h1>
+    ${voucher ? html`<div class="card"><small class="muted">Active from your code</small><h2>${voucher.plan_name}</h2><p>Access until ${date(voucher.ends_at)}.</p></div>` : ''}
+    <form class="card" method="post" action="/account/redeem">${csrfField(res)}
+      ${field('Code', 'code', { required: true, max: 60, placeholder: 'SNX-XXXX-XXXX-XXXX' })}<button class="btn">${icon('gift')} Redeem</button></form>`);
 });
+
+router.post('/account/redeem', requireUser, rateLimit('redeem', 10, 600_000), async (req, res) => {
+  const result = await redeemCode(req.user.id, req.body.code);
+  if (result.error) res.flash('error', result.error);
+  else res.flash('success', `Code redeemed. You have ${result.planName} until ${date(result.endsAt)}.`);
+  res.redirect(303, '/account/redeem');
+});
+
+// the old subscription pages are gone; keep bookmarks working
+router.get('/account/subscription', (_req, res) => res.redirect(302, '/account/redeem'));
+router.get('/account/payments', (_req, res) => res.redirect(302, '/dashboard'));
 
 router.get('/account/downloads', requireUser, async (req, res) => {
   const list = await q('SELECT * FROM downloads WHERE published AND (external_url IS NOT NULL OR file_name IS NOT NULL) ORDER BY created_at DESC LIMIT 10');
@@ -298,7 +307,7 @@ router.get('/account/downloads', requireUser, async (req, res) => {
     <p><a class="link" href="/download">System requirements and release notes ${icon('arrow-right')}</a></p>`);
 });
 
-export const TICKET_CATEGORIES = [['account', 'Account'], ['technical', 'Technical'], ['billing', 'Billing'], ['community', 'Community'], ['other', 'Other']];
+export const TICKET_CATEGORIES = [['account', 'Account'], ['technical', 'Technical'], ['community', 'Community'], ['other', 'Other']];
 
 router.get('/account/tickets', requireUser, async (req, res) => {
   const tickets = await q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC', [req.user.id]);

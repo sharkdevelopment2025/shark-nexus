@@ -2,13 +2,12 @@ import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import busboy from 'busboy';
 import { q, one, pool } from '../db.js';
-import { html, raw, icon, money, date, dateTime, bytes } from '../lib/html.js';
+import { html, raw, icon, date, dateTime, bytes } from '../lib/html.js';
 import { page, field, csrfField, badge, table, baseUrl } from '../views/layout.js';
 import { requirePermission, can, audit, token, sha256, PERMISSIONS, parseCookies, safeEqual } from '../lib/auth.js';
 import { getSettings, getPlans, HELP_CATEGORIES, CONTACT_TYPES } from './public.js';
 import { randomCode, normaliseCode } from '../lib/codes.js';
 import { thread, ticketMessages } from './account.js';
-import { stripeStatus, connectWebhook } from './billing.js';
 
 export const router = Router();
 // every /admin route requires an administrator; sections add their own permission on top
@@ -17,9 +16,6 @@ router.use('/admin', requirePermission());
 const NAV = [
   ['/admin', 'Overview', 'gauge'],
   ['/admin/users', 'Users', 'users', 'users'],
-  ['/admin/subscriptions', 'Subscriptions', 'gem', 'billing'],
-  ['/admin/payments', 'Payments', 'receipt', 'billing'],
-  ['/admin/pricing', 'Pricing', 'tag', 'billing'],
   ['/admin/codes', 'Redeem codes', 'gift', 'billing'],
   ['/admin/tickets', 'Tickets', 'ticket', 'support'],
   ['/admin/messages', 'Contact inbox', 'mail', 'support'],
@@ -42,29 +38,22 @@ const render = (req, res, title, body) => page(req, res, {
 const back = (res, url, type, text) => { res.flash(type, text); res.redirect(303, url); };
 const id = (req) => { const n = Number(req.params.id); return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : 0; };
 const stat = (label, value, note) => html`<div class="card stat"><small>${label}</small><b>${value}</b>${note ? html`<span class="muted">${note}</span>` : ''}</div>`;
-const ACTIVE = "('active','trialing','past_due')";
-// everyone on a paid plan, whether they pay for it or redeemed a code
-const HOLDERS = `SELECT user_id, plan FROM subscriptions WHERE status IN ${ACTIVE} UNION SELECT user_id, plan FROM redemptions WHERE ends_at > now()`;
+// everyone currently holding access from a redeem code
+const HOLDERS = 'SELECT user_id, plan FROM redemptions WHERE ends_at > now()';
 
 router.get('/admin', async (req, res) => {
-  const [u, s, rev, t, recent] = await Promise.all([
+  const [u, s, t, recent] = await Promise.all([
     one(`SELECT count(*)::int total, count(*) FILTER (WHERE created_at > now()-interval '7 days')::int week, count(*) FILTER (WHERE created_at > now()-interval '30 days')::int AS month,
       count(*) FILTER (WHERE status='suspended')::int suspended,
       count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM (${HOLDERS}) h WHERE h.user_id=users.id))::int free FROM users`),
-    one(`SELECT count(*)::int active,
-      (SELECT count(DISTINCT user_id)::int FROM (${HOLDERS}) h WHERE plan='pro') pro, (SELECT count(DISTINCT user_id)::int FROM (${HOLDERS}) h WHERE plan='community') community,
-      coalesce(sum(CASE WHEN billing_interval='year' THEN amount_pence/12.0 ELSE amount_pence END) FILTER (WHERE status IN ('active','past_due') AND NOT cancel_at_period_end),0)::int mrr
-      FROM subscriptions WHERE status IN ${ACTIVE}`),
-    one(`SELECT coalesce(sum(amount_pence) FILTER (WHERE status='paid'),0)::bigint AS total, coalesce(sum(amount_pence) FILTER (WHERE status='paid' AND created_at > now()-interval '30 days'),0)::bigint AS month,
-      count(*) FILTER (WHERE status='failed')::int failed FROM payments`),
+    one(`SELECT (SELECT count(DISTINCT user_id)::int FROM (${HOLDERS}) h WHERE plan='pro') pro, (SELECT count(DISTINCT user_id)::int FROM (${HOLDERS}) h WHERE plan='community') community`),
     one(`SELECT count(*) FILTER (WHERE status='open')::int open, count(*) FILTER (WHERE status='pending')::int pending, count(*) FILTER (WHERE status='closed')::int closed,
       count(*) FILTER (WHERE status<>'closed' AND priority='urgent')::int urgent FROM tickets`),
     q(`SELECT u.id, u.email, u.created_at, p.username FROM users u JOIN profiles p ON p.user_id=u.id ORDER BY u.created_at DESC LIMIT 6`),
   ]);
   const messages = (await one("SELECT count(*)::int n FROM contact_messages WHERE status='new'")).n;
   render(req, res, 'Overview', html`<h1>Overview</h1>
-    <h2>Users</h2><div class="grid four">${stat('Registered users', u.total, `${u.suspended} suspended`)}${stat('New registrations', u.week, `last 7 days · ${u.month} in 30`)}${stat('Free users', u.free)}${stat('Active subscriptions', s.active)}${stat('Nexus Pro users', s.pro)}${stat('Community Pro users', s.community)}</div>
-    <h2>Revenue</h2><div class="grid four">${stat('Total collected', money(rev.total))}${stat('Last 30 days', money(rev.month))}${stat('Monthly recurring', money(s.mrr), 'from renewing subscriptions')}${stat('Failed payments', rev.failed)}</div>
+    <h2>Users</h2><div class="grid four">${stat('Registered users', u.total, `${u.suspended} suspended`)}${stat('New registrations', u.week, `last 7 days · ${u.month} in 30`)}${stat('Without a code', u.free)}${stat('Nexus Pro codes', s.pro, 'active members')}${stat('Community Pro codes', s.community, 'active members')}</div>
     <h2>Support</h2><div class="grid four">${stat('Open tickets', t.open, `${t.urgent} urgent`)}${stat('Awaiting customer', t.pending)}${stat('Closed tickets', t.closed)}${stat('New contact messages', messages)}</div>
     ${can(req.user, 'users') ? html`<h2>Latest registrations</h2>${table(['User', 'Email', 'Joined'], recent.map((r) => [html`<a href="/admin/users/${r.id}">${r.username}</a>`, r.email, dateTime(r.created_at)]))}` : ''}`);
 });
@@ -79,16 +68,14 @@ router.get('/admin/users', requirePermission('users'), async (req, res) => {
     FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.email ILIKE $1 OR p.username ILIKE $1 OR p.display_name ILIKE $1 ORDER BY u.created_at DESC LIMIT 26 OFFSET $2`, [like, (pageNo - 1) * 25]);
   render(req, res, 'Users', html`<h1>User management</h1>
     <form class="search" role="search"><label class="sr" for="q">Search users</label>${icon('search')}<input id="q" name="q" type="search" value="${term}" placeholder="Email, username or name"><button class="btn">Search</button></form>
-    ${table(['Username', 'Email', 'Plan', 'Role', 'Status', 'Joined'], users.slice(0, 25).map((u) => [html`<a href="/admin/users/${u.id}">${u.username}</a>`, u.email, u.plan || 'free', u.role, badge(u.status), date(u.created_at)]), 'No users match.')}
+    ${table(['Username', 'Email', 'Code access', 'Role', 'Status', 'Joined'], users.slice(0, 25).map((u) => [html`<a href="/admin/users/${u.id}">${u.username}</a>`, u.email, u.plan || '—', u.role, badge(u.status), date(u.created_at)]), 'No users match.')}
     <p class="pager">${pageNo > 1 ? html`<a class="btn ghost sm" href="?q=${encodeURIComponent(term)}&page=${pageNo - 1}">Previous</a>` : ''}${users.length > 25 ? html`<a class="btn ghost sm" href="?q=${encodeURIComponent(term)}&page=${pageNo + 1}">Next</a>` : ''}</p>`);
 });
 
 const findUser = (uid) => one('SELECT u.*, p.username, p.display_name, p.bio, p.country FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1', [uid]);
 
 async function userView(req, res, u, resetLink) {
-  const [subs, payments, tickets, redeemed] = await Promise.all([
-    q('SELECT * FROM subscriptions WHERE user_id=$1 ORDER BY created_at DESC', [u.id]),
-    q('SELECT * FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20', [u.id]),
+  const [tickets, redeemed] = await Promise.all([
     q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 20', [u.id]),
     q('SELECT r.*, c.code FROM redemptions r JOIN redeem_codes c ON c.id=r.code_id WHERE r.user_id=$1 ORDER BY r.created_at DESC', [u.id]),
   ]);
@@ -101,9 +88,7 @@ async function userView(req, res, u, resetLink) {
           <form method="post" action="/admin/users/${u.id}/status" ${u.status === 'active' ? raw('data-confirm="Suspend this account and sign it out everywhere?"') : ''}>${csrfField(res)}<input type="hidden" name="status" value="${u.status === 'active' ? 'suspended' : 'active'}"><button class="btn ${u.status === 'active' ? 'danger' : ''}">${u.status === 'active' ? 'Suspend account' : 'Reinstate account'}</button></form>
           <form method="post" action="/admin/users/${u.id}/reset">${csrfField(res)}<button class="btn ghost">Create password reset link</button></form>`}
       </div></div>
-    <h2>Subscriptions</h2>${table(['Plan', 'Billing', 'Status', 'Amount', 'Period end'], subs.map((s) => [s.plan, s.billing_interval, badge(s.status), money(s.amount_pence), date(s.current_period_end)]), 'No subscriptions.')}
     <h2>Redeemed codes</h2>${table(['Code', 'Plan', 'Redeemed', 'Access until'], redeemed.map((r) => [r.code, r.plan, date(r.created_at), date(r.ends_at)]), 'No codes redeemed.')}
-    <h2>Payments</h2>${table(['Date', 'Amount', 'Status'], payments.map((p) => [date(p.created_at), money(p.amount_pence), badge(p.status)]), 'No payments.')}
     <h2>Tickets</h2>${table(['Subject', 'Status'], tickets.map((t) => [can(req.user, 'support') ? html`<a href="/admin/tickets/${t.id}">${t.subject}</a>` : t.subject, badge(t.status)]), 'No tickets.')}`);
 }
 
@@ -164,60 +149,6 @@ router.get('/admin/audit', requirePermission('admins'), async (req, res) => {
     ${table(['When', 'Who', 'Action', 'Target', 'IP'], logs.map((l) => [dateTime(l.created_at), l.actor_email, l.action, l.target, l.ip]), 'No actions recorded yet.')}`);
 });
 
-/* ---------- billing ---------- */
-router.get('/admin/subscriptions', requirePermission('billing'), async (req, res) => {
-  const filter = ['active', 'cancelling', 'canceled', 'past_due'].includes(req.query.status) ? req.query.status : '';
-  const where = { '': 'true', active: "s.status='active' AND NOT s.cancel_at_period_end", cancelling: "s.cancel_at_period_end AND s.status<>'canceled'", canceled: "s.status='canceled'", past_due: "s.status IN ('past_due','unpaid','incomplete')" }[filter];
-  const subs = await q(`SELECT s.*, u.email FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE ${where} ORDER BY s.updated_at DESC LIMIT 200`);
-  render(req, res, 'Subscriptions', html`<h1>Subscriptions</h1>
-    <nav class="filters" aria-label="Filter">${[['', 'All'], ['active', 'Active'], ['cancelling', 'Cancelling'], ['canceled', 'Cancellations'], ['past_due', 'Payment problems']].map(([v, l]) => html`<a class="${filter === v ? 'on' : ''}" href="?status=${v}">${l}</a>`)}</nav>
-    ${table(['Customer', 'Plan', 'Billing', 'Amount', 'Status', 'Period end', 'Cancelled'], subs.map((s) => [html`<a href="/admin/users/${s.user_id}">${s.email}</a>`, s.plan, s.billing_interval, money(s.amount_pence), html`${badge(s.status)}${s.cancel_at_period_end ? badge('cancelling') : ''}`, date(s.current_period_end), date(s.canceled_at)]), 'No subscriptions to show.')}`);
-});
-
-router.get('/admin/payments', requirePermission('billing'), async (req, res) => {
-  const failed = req.query.status === 'failed';
-  const rows = await q(`SELECT p.*, u.email FROM payments p LEFT JOIN users u ON u.id=p.user_id ${failed ? "WHERE p.status='failed'" : ''} ORDER BY p.created_at DESC LIMIT 200`);
-  const status = await stripeStatus();
-  render(req, res, 'Payments', html`<h1>Payments</h1>
-    <div class="card"><h2>Stripe connection</h2>
-      <dl><dt>Secret key</dt><dd>${status.key ? badge(status.mode) : html`${badge('missing')} Add <code>STRIPE_SECRET_KEY</code> to the server variables to take payments.`}</dd>
-      <dt>API check</dt><dd>${!status.key ? '—' : status.ok ? badge('connected') : html`${badge('failed')} ${status.error}`}</dd>
-      <dt>Webhook</dt><dd>${status.webhook ? badge('configured') : html`${badge('missing')} Renewals, failures and cancellations will not sync until it is set up.`}</dd></dl>
-      ${status.ok && !status.webhook ? html`<form method="post" action="/admin/payments/webhook">${csrfField(res)}<button class="btn">Set up Stripe webhook</button></form>` : ''}</div>
-    <nav class="filters" aria-label="Filter"><a class="${failed ? '' : 'on'}" href="?">All payments</a><a class="${failed ? 'on' : ''}" href="?status=failed">Failures</a></nav>
-    ${table(['Date', 'Customer', 'Description', 'Amount', 'Status', 'Reason', 'Invoice'], rows.map((p) => [dateTime(p.created_at), p.email || 'Deleted account', p.description, money(p.amount_pence), badge(p.status), p.failure_reason || '—', p.hosted_url ? html`<a href="${p.hosted_url}" rel="noopener">View</a>` : '—']), 'No payments recorded.')}`);
-});
-
-router.post('/admin/payments/webhook', requirePermission('billing'), async (req, res) => {
-  try {
-    await connectWebhook(baseUrl(req));
-    await audit(req, 'stripe.webhook_connect', `${baseUrl(req)}/stripe/webhook`);
-    back(res, '/admin/payments', 'success', 'Stripe webhook created.');
-  } catch (e) { back(res, '/admin/payments', 'error', `Stripe refused: ${e.message}`); }
-});
-
-router.get('/admin/pricing', requirePermission('billing'), async (req, res) => {
-  const plans = await getPlans();
-  render(req, res, 'Pricing', html`<h1>Pricing</h1><p class="muted">New checkouts use these prices immediately. Existing subscribers keep their current price until they change plan.</p>
-    ${plans.map((p) => html`<form class="card" method="post" action="/admin/pricing/${p.id}">${csrfField(res)}<h2>${p.name}</h2>
-      <div class="two">${field('Name', 'name', { value: p.name, required: true, max: 40 })}${field('Tagline', 'tagline', { value: p.tagline, required: true, max: 120 })}</div>
-      ${p.id === 'free' ? '' : html`<div class="two">${field('Monthly price (£)', 'monthly', { type: 'text', value: (p.monthly_pence / 100).toFixed(2), required: true })}${field('Annual price (£)', 'annual', { type: 'text', value: (p.annual_pence / 100).toFixed(2), required: true })}</div>`}
-      ${field('Features (one per line)', 'features', { rows: 7, value: p.features, required: true, max: 2000 })}<button class="btn">Save ${p.name}</button></form>`)}`);
-});
-
-router.post('/admin/pricing/:plan', requirePermission('billing'), async (req, res, next) => {
-  const p = await one('SELECT * FROM plans WHERE id=$1', [req.params.plan]);
-  if (!p) return next();
-  const pence = (v) => (/^\d{1,5}(\.\d{1,2})?$/.test(String(v || '').trim()) ? Math.round(Number(v) * 100) : NaN);
-  const monthly = p.id === 'free' ? 0 : pence(req.body.monthly);
-  const annual = p.id === 'free' ? 0 : pence(req.body.annual);
-  if (p.id !== 'free' && !(monthly >= 30 && annual >= 30)) return back(res, '/admin/pricing', 'error', 'Prices must be amounts of at least £0.30.');
-  const clean = (v, n, d) => String(v || '').replace(/\r/g, '').trim().slice(0, n) || d;
-  await q('UPDATE plans SET name=$1, tagline=$2, monthly_pence=$3, annual_pence=$4, features=$5 WHERE id=$6', [clean(req.body.name, 40, p.name), clean(req.body.tagline, 120, p.tagline), monthly, annual, clean(req.body.features, 2000, p.features), p.id]);
-  await audit(req, 'pricing.update', `${p.id}: ${money(monthly)}/month, ${money(annual)}/year`);
-  back(res, '/admin/pricing', 'success', 'Pricing saved.');
-});
-
 /* ---------- redeem codes ---------- */
 router.get('/admin/codes', requirePermission('billing'), async (req, res) => {
   const [plans, codes, used] = await Promise.all([
@@ -226,7 +157,7 @@ router.get('/admin/codes', requirePermission('billing'), async (req, res) => {
     q('SELECT r.*, c.code, u.email FROM redemptions r JOIN redeem_codes c ON c.id=r.code_id JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 100'),
   ]);
   const state = (c) => (!c.active ? 'disabled' : c.expired ? 'expired' : c.uses >= c.max_uses ? 'used up' : 'active');
-  render(req, res, 'Redeem codes', html`<h1>Redeem codes</h1><p class="muted">Members enter a code on their Subscription page to get a paid plan for free, for the number of days you choose.</p>
+  render(req, res, 'Redeem codes', html`<h1>Redeem codes</h1><p class="muted">Members enter a code on their Redeem a code page to unlock it for the number of days you choose.</p>
     <form class="card" method="post" action="/admin/codes">${csrfField(res)}<h2>Create codes</h2>
       <div class="two">${field('Plan', 'plan', { options: plans.filter((p) => p.id !== 'free').map((p) => [p.id, p.name]) })}${field('Days of access', 'days', { type: 'number', value: 30, required: true })}
       ${field('How many codes', 'quantity', { type: 'number', value: 1, required: true, hint: 'Up to 100 at once' })}${field('People who can use each code', 'max_uses', { type: 'number', value: 1, required: true })}

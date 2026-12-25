@@ -28,7 +28,7 @@ export const passwordProblem = (p) =>
 export const PERMISSIONS = {
   users: 'Manage users',
   content: 'Manage website content and releases',
-  billing: 'Manage subscriptions and pricing',
+  billing: 'Manage redeem codes',
   support: 'Manage support and contact messages',
   admins: 'Manage administrators and view audit logs',
 };

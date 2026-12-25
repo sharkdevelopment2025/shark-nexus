@@ -12,8 +12,8 @@ A communication and community platform where conversations, voice, video and eve
 ## What we believe
 - **Community first.** Owners and moderators deserve real controls, not workarounds.
 - **Clarity over clutter.** Features should be easy to find and easy to ignore.
-- **Fair pricing.** The essentials are free. Paid plans add room and polish.
-- **Respect for your data.** We collect what we need to run the service, and we never store your card details.`,
+- **Free to use.** There is nothing to pay.
+- **Respect for your data.** We collect what we need to run the service, and we do not sell it.`,
   system_requirements: `## Minimum
 - Windows 10 (64-bit, version 22H2) or Windows 11
 - x64 processor, 2 GHz dual core
@@ -38,20 +38,16 @@ A communication and community platform where conversations, voice, video and eve
 - Account data: email address, username, display name and a salted hash of your password.
 - Profile data you choose to add, such as a bio or country.
 - Support tickets and contact form messages you send us.
-- Subscription and payment records: plan, amounts, dates and status.
 - Technical data needed to keep you signed in and protect the service, including browser type and IP address in security logs.
 
-## Payments
-Payments are processed by Stripe. Card details are entered on Stripe's pages and are never received or stored by us.
-
 ## Why we use it
-We use personal data to provide your account, process subscriptions, answer support requests, prevent abuse and meet legal obligations.
+We use personal data to provide your account, answer support requests, prevent abuse and meet legal obligations.
 
 ## Cookies
 We use only essential cookies: one to keep you signed in and one to protect forms against forgery.
 
 ## Retention and your rights
-We keep data while your account is open and as long as the law requires for financial records. Under UK GDPR you may ask to access, correct, export or delete your data. Use the Contact page to make a request. You may also complain to the Information Commissioner's Office.`,
+We keep data while your account is open. Under UK GDPR you may ask to access, correct, export or delete your data. Use the Contact page to make a request. You may also complain to the Information Commissioner's Office.`,
   terms_body: `These terms govern your use of the Shark Nexus website and services provided by Shark Gaming Technologies.
 
 ## Your account
@@ -61,9 +57,6 @@ You must be at least 13 years old. Keep your password secure; you are responsibl
 - No harassment, hate speech, threats or illegal content.
 - No malware, spam, cheating tools or attempts to disrupt the service.
 - No impersonation of other people or of Shark Gaming Technologies.
-
-## Subscriptions
-Paid plans renew automatically each month or year until cancelled. You can cancel at any time from Subscription Management; your plan stays active until the end of the period already paid. Nothing in these terms limits your statutory rights, including any cooling-off rights under UK consumer law.
 
 ## Suspension
 We may suspend accounts that break these terms or put other users at risk.
@@ -106,10 +99,8 @@ const FEATURES = [
 ];
 
 const FAQS = [
-  ['Is Shark Nexus free?', 'Yes. The Free plan includes messaging, communities, voice and standard video calls. Paid plans add storage, personalisation and community tools.'],
+  ['Is Shark Nexus free?', 'Yes. The Free plan includes messaging, communities, voice and standard video calls.'],
   ['Which operating systems are supported?', 'The desktop application targets Windows 10 and Windows 11 on x64 processors.'],
-  ['How do I cancel a paid plan?', 'Open Dashboard, then Subscription, and choose Cancel. You keep the plan until the end of the period you have paid for.'],
-  ['Do you store my card details?', 'No. Card details are entered on Stripe’s secure pages and never reach our servers.'],
 ];
 
 const HELP = [
@@ -119,17 +110,37 @@ const HELP = [
   ['messaging', 'Private conversations and group chats', 'Private conversations are between you and one other person. Group chats suit small squads. For larger groups with roles and channels, create a community.'],
   ['communities', 'Running a community', 'Set up roles first, then channels. Give moderators only the permissions they need, and write down your rules where new members will see them.'],
   ['voice-video', 'Fix microphone or camera problems', '- In Windows Settings, open Privacy & security and allow microphone and camera access.\n- Check the correct input device is selected.\n- Unplug and reconnect your headset, then restart the application.'],
-  ['subscriptions', 'Upgrade or change your plan', 'Open the Pricing page or **Subscription** in your dashboard. Changing between paid plans takes effect immediately and Stripe calculates the pro-rata difference.'],
-  ['billing', 'Payment failed: what to do', 'Open **Subscription** in your dashboard and choose **Update payment method**. Check that the card has not expired and that your bank has not blocked the payment.'],
   ['troubleshooting', 'The application will not start', '- Restart your computer.\n- Make sure Windows is up to date.\n- Reinstall using the latest installer from the Download page.\n\nStill stuck? Open a support ticket with your Windows version and any error message.'],
 ];
 
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
+// Sites seeded while subscriptions existed still hold that wording. Runs once, and only touches text nobody has edited.
+const OLD_WORDING = [
+  ['about_body', '- **Fair pricing.** The essentials are free. Paid plans add room and polish.', '- **Free to use.** There is nothing to pay.'],
+  ['about_body', 'we never store your card details.', 'we do not sell it.'],
+  ['privacy_body', '- Subscription and payment records: plan, amounts, dates and status.\n', ''],
+  ['privacy_body', '## Payments\nPayments are processed by Stripe. Card details are entered on Stripe\'s pages and are never received or stored by us.\n\n', ''],
+  ['privacy_body', 'process subscriptions, ', ''],
+  ['privacy_body', ' and as long as the law requires for financial records', ''],
+  ['terms_body', '## Subscriptions\nPaid plans renew automatically each month or year until cancelled. You can cancel at any time from Subscription Management; your plan stays active until the end of the period already paid. Nothing in these terms limits your statutory rights, including any cooling-off rights under UK consumer law.\n\n', ''],
+];
+
+async function removeSubscriptionContent(db) {
+  const first = await db.query("INSERT INTO settings VALUES ('subscriptions_removed','1') ON CONFLICT DO NOTHING");
+  if (!first.rowCount) return;
+  for (const [key, from, to] of OLD_WORDING) await db.query('UPDATE settings SET value = replace(value, $2, $3) WHERE key=$1', [key, from, to]);
+  await db.query("UPDATE faqs SET answer = replace(answer, ' Paid plans add storage, personalisation and community tools.', '') WHERE question='Is Shark Nexus free?'");
+  // hidden rather than deleted, so an administrator can still see and reuse them
+  await db.query("UPDATE faqs SET published=false WHERE question IN ('How do I cancel a paid plan?', 'Do you store my card details?')");
+  await db.query("UPDATE help_articles SET published=false WHERE category IN ('subscriptions', 'billing')");
+}
+
 export async function seed(db) {
   for (const [key, value] of Object.entries(SETTING_DEFAULTS)) {
     await db.query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT DO NOTHING', [key, value]);
   }
+  await removeSubscriptionContent(db);
   const done = await db.query("SELECT 1 FROM settings WHERE key='seeded'");
   if (done.rowCount) return;
   for (const [i, p] of PLANS.entries()) {

@@ -19,10 +19,10 @@ export const latestDownload = () => one(`SELECT * FROM downloads WHERE published
 
 export const HELP_CATEGORIES = [
   ['accounts', 'Accounts', 'circle-user-round'], ['downloads', 'Downloads', 'download'], ['messaging', 'Messaging', 'message-square'],
-  ['communities', 'Communities', 'users-round'], ['voice-video', 'Voice & video', 'headphones'], ['subscriptions', 'Subscriptions', 'gem'],
-  ['billing', 'Billing', 'credit-card'], ['troubleshooting', 'Troubleshooting', 'wrench'],
+  ['communities', 'Communities', 'users-round'], ['voice-video', 'Voice & video', 'headphones'], 
+  ['troubleshooting', 'Troubleshooting', 'wrench'],
 ];
-export const CONTACT_TYPES = [['general', 'General enquiry'], ['technical', 'Technical support'], ['billing', 'Billing'], ['business', 'Business enquiry'], ['partnerships', 'Partnerships']];
+export const CONTACT_TYPES = [['general', 'General enquiry'], ['technical', 'Technical support'], ['business', 'Business enquiry'], ['partnerships', 'Partnerships']];
 
 const cta = (req) => html`<section class="cta"><div class="wrap card glow">
   <img src="/img/icon.webp" alt="Shark Nexus icon" width="180" height="180" loading="lazy">
@@ -88,7 +88,7 @@ router.get('/communities', (req, res) => {
   });
 });
 
-// pricing is not published; old links and bookmarks go to the home page
+// there is no pricing page; old links and bookmarks go to the home page
 router.get('/pricing', (_req, res) => res.redirect(302, '/'));
 
 router.get('/download', async (req, res) => {
@@ -149,7 +149,7 @@ router.get('/help', async (req, res) => {
   const articles = await q(`SELECT slug, title, category, body FROM help_articles WHERE published AND ($1='' OR title ILIKE $2 OR body ILIKE $2) AND ($3::text IS NULL OR category=$3) ORDER BY category, title`, [term, like, cat?.[0] ?? null]);
   const faqs = term || cat ? [] : await q('SELECT * FROM faqs WHERE published ORDER BY position, id');
   page(req, res, {
-    title: cat ? `${cat[1]} help` : 'Help Centre', description: 'Search Shark Nexus help for accounts, downloads, messaging, voice, subscriptions and billing.', noindex: !!term,
+    title: cat ? `${cat[1]} help` : 'Help Centre', description: 'Search Shark Nexus help for accounts, downloads, messaging and voice.', noindex: !!term,
     body: html`${pageHead('Help Centre', 'How can we help?')}
       <div class="wrap">
         <form class="search" role="search" action="/help"><label class="sr" for="q">Search help articles</label>${icon('search')}<input id="q" name="q" type="search" value="${term}" placeholder="Search articles…"><button class="btn">Search</button></form>
@@ -181,7 +181,7 @@ router.get('/contact', async (req, res) => {
   const s = await getSettings();
   const type = CONTACT_TYPES.some((t) => t[0] === req.query.type) ? req.query.type : 'general';
   page(req, res, {
-    title: 'Contact', description: 'Contact Shark Gaming Technologies about support, billing, business or partnerships.',
+    title: 'Contact', description: 'Contact Shark Gaming Technologies about support, business or partnerships.',
     body: html`${pageHead('Contact', 'Talk to the team', s.contact_note)}
       <div class="wrap"><section class="split top contact">
         <form class="card" method="post" action="/contact">${csrfField(res)}
