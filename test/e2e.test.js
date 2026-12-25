@@ -46,14 +46,37 @@ const fakeStripe = http.createServer(async (req, res) => {
 });
 await new Promise((r) => fakeStripe.listen(0, '127.0.0.1', r));
 
+/* fake Shark Nexus app server */
+const app = { user: null, challenge: '', revoked: false, deleted: 0 };
+const fakeApp = http.createServer(async (req, res) => {
+  let body = ''; for await (const c of req) body += c;
+  const send = (o, code = 200) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+  const path = req.url.split('?')[0];
+  if (path === '/api/connect/check') return send({ ok: true });
+  if (path === '/api/connect/token') {
+    const b = JSON.parse(body);
+    const ok = b.code === 'good' && b.redirect === 'http://127.0.0.1:18099/auth/nexus/callback' && createHash('sha256').update(b.verifier).digest('base64url') === app.challenge;
+    return ok ? send({ token: 'link-token', user: app.user }) : send({ message: 'expired' }, 400);
+  }
+  if (path === '/api/connect/me' && req.headers.authorization === 'Website link-token') {
+    if (app.revoked) return send({ message: 'removed' }, 401);
+    if (req.method === 'DELETE') app.deleted++;
+    return send(req.method === 'DELETE' ? { ok: true } : app.user);
+  }
+  send({ message: 'no' }, 404);
+});
+await new Promise((r) => fakeApp.listen(0, '127.0.0.1', r));
+const APP = `http://127.0.0.1:${fakeApp.address().port}`;
+
 Object.assign(process.env, {
+  NEXUS_APP_URL: APP,
   DATABASE_URL: ADMIN_URL.replace(/\/[^/]*$/, '/shark_test'), PORT: '18099', ADMIN_SETUP_CODE: 'setup-code-for-tests', PREVIEW_COOKIES: '',
   STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: 'whsec_test', STRIPE_API_BASE: `http://127.0.0.1:${fakeStripe.address().port}`,
 });
 const { server } = await import('../src/server.js');
 const { pool, q, one } = await import('../src/db.js');
 const BASE = 'http://127.0.0.1:18099';
-after(async () => { server.closeAllConnections(); server.close(); fakeStripe.closeAllConnections(); fakeStripe.close(); await pool.end(); });
+after(async () => { server.closeAllConnections(); server.close(); fakeStripe.closeAllConnections(); fakeStripe.close(); fakeApp.closeAllConnections(); fakeApp.close(); await pool.end(); });
 
 function browser() {
   const jar = {};
@@ -270,6 +293,63 @@ test('redeem codes: create, redeem once, limits and disabling', async () => {
   assert.match((await owner('/admin/codes')).text, /gifted@example\.com/);
   assert.match((await owner('/admin')).text, /Nexus Pro users/);
   assert.equal((await owner('/admin/users')).status, 200);
+});
+
+test('log in with Shark Nexus: new account, existing account, linking and unlinking', async () => {
+  const person = { id: 'NX1', username: 'app.fan', displayName: 'App <Fan>', email: 'App.Fan@example.com', avatar: `${APP}/files/A/image`, proUntil: '2099-01-01T00:00:00Z', badges: [{ name: 'Staff', colour: 'red;x' }] };
+  const start = async (who, next = '') => { const r = await who(`/auth/nexus?next=${next}`); const u = new URL(r.location); assert.equal(u.origin, APP); return u.searchParams; };
+  const finish = (who, p, over = {}) => { app.user = over.user || person; app.challenge = p.get('challenge'); return who(`/auth/nexus/callback?code=good&state=${over.state || p.get('state')}`); };
+
+  const fan = browser();
+  assert.match((await fan('/login')).text, /Log in with Shark Nexus/);
+  assert.equal((await finish(fan, await start(fan), { state: 'forged' })).location, '/login');
+  assert.equal((await one("SELECT count(*)::int n FROM nexus_links")).n, 0, 'a forged state is refused');
+  const cancelled = await start(fan);
+  assert.equal((await fan(`/auth/nexus/callback?error=cancelled&state=${cancelled.get('state')}`)).location, '/login');
+  assert.equal((await finish(fan, await start(fan, '%2Faccount%2Fdownloads'))).location, '/account/downloads');
+  const made = await one("SELECT u.id, u.password_set, p.username FROM users u JOIN profiles p ON p.user_id=u.id WHERE email='app.fan@example.com'");
+  assert.deepEqual([made.username, made.password_set], ['app_fan', false]);
+  const page = (await fan('/account/connections')).text;
+  assert.ok(page.includes('App &lt;Fan&gt;') && page.includes('Pro until') && !page.includes('red;x'));
+
+  await fan.post('/account/connections/unlink');
+  assert.equal((await one('SELECT count(*)::int n FROM nexus_links')).n, 1, 'cannot lock themselves out');
+  await fan.post('/account/password', { new_password: PASSWORD });
+  assert.equal((await one('SELECT password_set FROM users WHERE id=$1', [made.id])).password_set, true);
+  await fan.post('/account/password', { password: 'wrong-wrong-wrong', new_password: 'hijacked-password' });
+  await fan.post('/logout');
+  await fan('/login');
+  assert.equal((await fan.post('/login', { email: 'app.fan@example.com', password: PASSWORD })).location, '/dashboard');
+
+  const again = browser();
+  assert.equal((await finish(again, await start(again))).location, '/dashboard');
+  assert.equal((await one("SELECT count(*)::int n FROM users WHERE email='app.fan@example.com'")).n, 1);
+
+  // the same email on both sides is not enough: the website account has to be logged in to first
+  const gifted = { ...person, id: 'NX2', username: 'gifted', email: 'gifted@example.com' };
+  const thief = browser();
+  assert.match((await finish(thief, await start(thief), { user: gifted })).location, /^\/login\?next=/);
+  assert.equal((await thief('/dashboard')).status, 303);
+  await thief('/login');
+  await thief.post('/login', { email: 'gifted@example.com', password: PASSWORD });
+  assert.equal((await finish(thief, await start(thief), { user: person })).location, '/account/connections');
+  assert.equal((await one("SELECT count(*)::int n FROM nexus_links WHERE nexus_id='NX1' AND user_id=$1", [made.id])).n, 1, 'an account linked elsewhere stays put');
+  await finish(thief, await start(thief), { user: gifted });
+  assert.match((await thief('/account/connections')).text, /@gifted/);
+
+  // turned off inside the app: the profile goes, but logging in again still finds the account
+  app.revoked = true;
+  await q("UPDATE nexus_links SET synced_at=now() - interval '1 hour'");
+  assert.match((await thief('/account/connections')).text, /Reconnect/);
+  app.revoked = false;
+  await finish(thief, await start(thief), { user: gifted });
+  await thief.post('/account/connections/unlink');
+  assert.equal((await one("SELECT count(*)::int n FROM nexus_links WHERE nexus_id='NX2'")).n, 0);
+  assert.equal(app.deleted, 1);
+
+  await owner.post(`/admin/users/${made.id}/status`, { status: 'suspended' });
+  const out = browser();
+  assert.equal((await finish(out, await start(out))).location, '/login');
 });
 
 test('suspend, reinstate and admin reset link', async () => {

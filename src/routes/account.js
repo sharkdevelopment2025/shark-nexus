@@ -5,10 +5,11 @@ import { page, field, csrfField, badge, table } from '../views/layout.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, passwordProblem, startSession, requireUser, rateLimit, token, sha256, safeEqual, setCookie, PERMISSIONS, audit } from '../lib/auth.js';
 import { latestDownload } from './public.js';
 import { activeVoucher } from '../lib/codes.js';
+import { nexusReady } from '../lib/nexus.js';
 
 export const router = Router();
 
-const safeNext = (n) => (typeof n === 'string' && /^\/(?![/\\])[\w\-./?=&%]*$/.test(n) ? n : '/dashboard');
+export const safeNext = (n) => (typeof n === 'string' && /^\/(?![/\\])[\w\-./?=&%]*$/.test(n) ? n : '/dashboard');
 const USERNAME = /^[a-zA-Z0-9_]{3,24}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -19,14 +20,19 @@ const authPage = (req, res, { title, lead, form, foot, status }) => page(req, re
     <h1>${title}</h1><p class="muted">${lead}</p>${form}<p class="muted foot">${foot}</p></div></div>`,
 });
 
-router.get('/login', (req, res) => {
+// "Log in with Shark Nexus", shown only when the app server is ready for it
+const nexusButton = async (req, verb) => (await nexusReady(req)) ? html`<div class="or"><span>or</span></div>
+  <a class="btn ghost block" href="/auth/nexus?next=${encodeURIComponent(req.query.next || '')}">${icon('gamepad-2')} ${verb} with Shark Nexus</a>
+  <p class="muted small">Uses your Shark Nexus app account. If you are new to the website, continuing means you are 13 or over and accept the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>` : '';
+
+router.get('/login', async (req, res) => {
   if (req.user) return res.redirect(303, '/dashboard');
   authPage(req, res, {
     title: 'Log in', lead: 'Welcome back to your Nexus.',
     form: html`<form method="post" action="/login">${csrfField(res)}<input type="hidden" name="next" value="${req.query.next || ''}">
       ${field('Email', 'email', { type: 'email', required: true, autocomplete: 'email' })}
       ${field('Password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })}
-      <button class="btn block">Log in</button></form>`,
+      <button class="btn block">Log in</button></form>${await nexusButton(req, 'Log in')}`,
     foot: html`New here? <a href="/register">Create an account</a><br>Forgotten your password? <a href="/contact?type=technical">Ask support for a reset link</a>`,
   });
 });
@@ -48,13 +54,13 @@ const registerForm = (res, v = {}) => html`
   ${field('Email', 'email', { type: 'email', required: true, value: v.email, autocomplete: 'email' })}
   ${field('Password', 'password', { type: 'password', required: true, min: 10, autocomplete: 'new-password', hint: 'At least 10 characters' })}`;
 
-router.get('/register', (req, res) => {
+router.get('/register', async (req, res) => {
   if (req.user) return res.redirect(303, '/dashboard');
   authPage(req, res, {
     title: 'Create account', lead: 'Claim your name on Shark Nexus.',
     form: html`<form method="post" action="/register">${csrfField(res)}${registerForm(res, req.query)}
       <label class="check"><input type="checkbox" name="terms" required> I am 13 or over and accept the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a></label>
-      <button class="btn block">Create account</button></form>`,
+      <button class="btn block">Create account</button></form>${await nexusButton(req, 'Continue')}`,
     foot: html`Already have an account? <a href="/login">Log in</a>`,
   });
 });
@@ -157,7 +163,7 @@ router.post('/reset/:token', rateLimit('reset', 10, 600_000), async (req, res, n
   const hash = await hashPassword(req.body.password);
   const row = await one('DELETE FROM password_resets WHERE token_hash=$1 AND expires_at > now() RETURNING user_id', [sha256(req.params.token)]);
   if (!row) return next();
-  await q('UPDATE users SET password_hash=$1 WHERE id=$2', [hash, row.user_id]);
+  await q('UPDATE users SET password_hash=$1, password_set=true WHERE id=$2', [hash, row.user_id]);
   await q('DELETE FROM sessions WHERE user_id=$1', [row.user_id]);
   res.flash('success', 'Password changed. Please log in.');
   res.redirect(303, '/login');
@@ -166,7 +172,7 @@ router.post('/reset/:token', rateLimit('reset', 10, 600_000), async (req, res, n
 /* ---------- signed-in area ---------- */
 
 export const accountNav = (req) => {
-  const items = [['/dashboard', 'Overview', 'layout-dashboard'], ['/account/settings', 'Account settings', 'settings'], ['/account/security', 'Security', 'shield'],
+  const items = [['/dashboard', 'Overview', 'layout-dashboard'], ['/account/settings', 'Account settings', 'settings'], ['/account/security', 'Security', 'shield'], ['/account/connections', 'Connections', 'link'],
     ['/account/subscription', 'Subscription', 'gem'], ['/account/payments', 'Payment history', 'receipt'], ['/account/downloads', 'Downloads', 'download'], ['/account/tickets', 'Support tickets', 'ticket']];
   return html`<aside class="side"><div class="who"><span class="av" style="--h:265">${req.user.display_name[0]?.toUpperCase()}</span><div><b>${req.user.display_name}</b><small>@${req.user.username}</small></div></div>
     <nav aria-label="Account">${items.map(([h, l, i]) => html`<a href="${h}" class="${req.originalUrl.split('?')[0] === h || (h !== '/dashboard' && req.originalUrl.startsWith(`${h}/`)) ? 'on' : ''}">${icon(i)} ${l}</a>`)}</nav></aside>`;
@@ -229,11 +235,14 @@ router.post('/account/profile', requireUser, async (req, res) => {
   res.redirect(303, '/account/settings');
 });
 
+// false for accounts made with "Log in with Shark Nexus" until they choose a website password
+const passwordSet = async (req) => (await one('SELECT password_set FROM users WHERE id=$1', [req.user.id])).password_set;
 const checkCurrentPassword = async (req) => verifyPassword(String(req.body.password || '').slice(0, 200), (await one('SELECT password_hash FROM users WHERE id=$1', [req.user.id])).password_hash);
 
 router.post('/account/email', requireUser, rateLimit('email', 10, 600_000), async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   if (!EMAIL.test(email)) res.flash('error', 'Enter a valid email address.');
+  else if (!(await passwordSet(req))) res.flash('error', 'Set a website password under Security first, then change your email.');
   else if (!(await checkCurrentPassword(req))) res.flash('error', 'Your current password is incorrect.');
   else {
     try { await q('UPDATE users SET email=$1 WHERE id=$2', [email, req.user.id]); res.flash('success', 'Email address updated.'); }
@@ -244,11 +253,13 @@ router.post('/account/email', requireUser, rateLimit('email', 10, 600_000), asyn
 
 router.get('/account/security', requireUser, async (req, res) => {
   const sessions = await q('SELECT token_hash, user_agent, created_at FROM sessions WHERE user_id=$1 AND expires_at > now() ORDER BY created_at DESC', [req.user.id]);
+  const hasPassword = await passwordSet(req);
   render(req, res, 'Security settings', html`<h1>Security</h1>
-    <form class="card" method="post" action="/account/password">${csrfField(res)}<h2>Change password</h2>
-      ${field('Current password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })}
+    <form class="card" method="post" action="/account/password">${csrfField(res)}<h2>${hasPassword ? 'Change password' : 'Set a website password'}</h2>
+      ${hasPassword ? field('Current password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })
+        : html`<p class="muted">You log in with Shark Nexus. A website password also lets you log in with your email.</p>`}
       ${field('New password', 'new_password', { type: 'password', required: true, min: 10, autocomplete: 'new-password', hint: 'At least 10 characters' })}
-      <button class="btn">Update password</button></form>
+      <button class="btn">${hasPassword ? 'Update password' : 'Set password'}</button></form>
     <h2>Signed-in devices</h2>
     ${table(['Browser', 'Signed in', 'This device'], sessions.map((s) => [s.user_agent || 'Unknown', dateTime(s.created_at), s.token_hash === req.user.session_hash ? badge('current') : '']))}
     <form method="post" action="/account/sessions/revoke">${csrfField(res)}<button class="btn ghost" ${sessions.length < 2 ? 'disabled' : ''}>${icon('log-out')} Sign out all other devices</button></form>`);
@@ -257,9 +268,9 @@ router.get('/account/security', requireUser, async (req, res) => {
 router.post('/account/password', requireUser, rateLimit('password', 10, 600_000), async (req, res) => {
   const problem = passwordProblem(req.body.new_password);
   if (problem) res.flash('error', problem);
-  else if (!(await checkCurrentPassword(req))) res.flash('error', 'Your current password is incorrect.');
+  else if ((await passwordSet(req)) && !(await checkCurrentPassword(req))) res.flash('error', 'Your current password is incorrect.');
   else {
-    await q('UPDATE users SET password_hash=$1 WHERE id=$2', [await hashPassword(req.body.new_password), req.user.id]);
+    await q('UPDATE users SET password_hash=$1, password_set=true WHERE id=$2', [await hashPassword(req.body.new_password), req.user.id]);
     await q('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [req.user.id, req.user.session_hash]);
     res.flash('success', 'Password updated. Other devices have been signed out.');
   }

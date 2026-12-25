@@ -354,3 +354,13 @@ dt{color:var(--muted)}dd{overflow-wrap:anywhere}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.js .reveal{opacity:1;transform:none}}
 .dl h3{margin-top:1.6rem}
+
+/* Log in with Shark Nexus */
+.or{display:flex;align-items:center;gap:.8rem;margin:1.1rem 0;color:var(--muted);font-size:.85rem}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.auth .small{font-size:.8rem;margin-top:.8rem}
+.nexus-link{display:flex;align-items:center;gap:1rem;margin:1rem 0;min-width:0}
+.nexus-link>div{min-width:0;overflow-wrap:anywhere}
+.nexus-link img{border-radius:32%;object-fit:cover;flex:none}
+.nexus-link .av{font-size:1.45rem}
+.nexus-badges{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.35rem}
