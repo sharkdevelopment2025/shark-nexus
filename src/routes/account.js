@@ -3,7 +3,7 @@ import { q, one, pool } from '../db.js';
 import { html, icon, money, date, dateTime } from '../lib/html.js';
 import { page, field, csrfField, badge, table } from '../views/layout.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, passwordProblem, startSession, requireUser, rateLimit, token, sha256, safeEqual, setCookie, PERMISSIONS, audit } from '../lib/auth.js';
-import { latestDownload } from './public.js';
+import { latestDownload, DOWNLOAD_URL } from './public.js';
 import { activeVoucher } from '../lib/codes.js';
 import { nexusReady } from '../lib/nexus.js';
 
@@ -192,9 +192,9 @@ router.get('/dashboard', requireUser, async (req, res) => {
   ]);
   render(req, res, 'Dashboard', html`<h1>Welcome, ${req.user.display_name}</h1>
     <div class="grid three">
-      <a class="card stat" href="/account/subscription"><small>Current plan</small><b>${sub?.plan_name || voucher?.plan_name || 'Free'}</b><span class="muted">${sub ? `${sub.cancel_at_period_end ? 'Ends' : 'Renews'} ${date(sub.current_period_end)}` : voucher ? `Code access until ${date(voucher.ends_at)}` : 'Upgrade or redeem a code'}</span></a>
+      <a class="card stat" href="/account/subscription"><small>Current plan</small><b>${sub?.plan_name || voucher?.plan_name || 'Free'}</b><span class="muted">${sub ? `${sub.cancel_at_period_end ? 'Ends' : 'Renews'} ${date(sub.current_period_end)}` : voucher ? `Code access until ${date(voucher.ends_at)}` : 'Redeem a code'}</span></a>
       <a class="card stat" href="/account/tickets"><small>Open tickets</small><b>${counts.open}</b><span class="muted">${counts.total} in total</span></a>
-      <a class="card stat" href="/account/downloads"><small>Desktop app</small><b>${latest ? `v${latest.version}` : 'Coming soon'}</b><span class="muted">Windows x64</span></a>
+      <a class="card stat" href="${latest ? '/account/downloads' : DOWNLOAD_URL}"><small>Desktop app</small><b>${latest ? `v${latest.version}` : 'Out now'}</b><span class="muted">Windows x64</span></a>
     </div>
     <h2>Quick actions</h2><div class="actions left"><a class="btn" href="/account/settings">${icon('user-pen')} Edit profile</a><a class="btn ghost" href="/account/tickets/new">${icon('plus')} New ticket</a></div>
     <h2>Recent tickets</h2>${table(['Subject', 'Status', 'Updated'], tickets.map((t) => [html`<a href="/account/tickets/${t.id}">${t.subject}</a>`, badge(t.status), dateTime(t.updated_at)]), 'You have not opened any tickets.')}`);
@@ -293,7 +293,8 @@ router.get('/account/payments', requireUser, async (req, res) => {
 router.get('/account/downloads', requireUser, async (req, res) => {
   const list = await q('SELECT * FROM downloads WHERE published AND (external_url IS NOT NULL OR file_name IS NOT NULL) ORDER BY created_at DESC LIMIT 10');
   render(req, res, 'Downloads', html`<h1>Application downloads</h1>
-    ${table(['Version', 'Released', 'Platform', 'Download'], list.map((d) => [d.version, date(d.created_at), 'Windows x64', html`<a class="btn sm" href="/download/windows/${d.id}">${icon('download')} Download</a>`]), 'No installer has been released yet.')}
+    ${list.length ? table(['Version', 'Released', 'Platform', 'Download'], list.map((d) => [d.version, date(d.created_at), 'Windows x64', html`<a class="btn sm" href="/download/windows/${d.id}">${icon('download')} Download</a>`]), '')
+      : html`<p><a class="btn" href="${DOWNLOAD_URL}">${icon('download')} Download Shark Nexus</a></p>`}
     <p><a class="link" href="/download">System requirements and release notes ${icon('arrow-right')}</a></p>`);
 });
 
