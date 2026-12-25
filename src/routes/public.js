@@ -7,7 +7,7 @@ import { rateLimit } from '../lib/auth.js';
 
 const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
 const ANDROID_URL = `${DOWNLOAD_URL}/android`;
-const IOS_URL = `${DOWNLOAD_URL}/IOS`;
+const IOS_URL = `${DOWNLOAD_URL}/ios`;
 
 const mobileButtons = () => html`<a class="btn ghost" href="${ANDROID_URL}">${icon('smartphone')} Download Android APK</a><a class="btn ghost" href="${IOS_URL}">${icon('smartphone')} Download for iPhone</a>`;
 
