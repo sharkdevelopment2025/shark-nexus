@@ -190,7 +190,7 @@ router.get('/dashboard', requireUser, async (req, res) => {
       <a class="card stat" href="/account/tickets"><small>Open tickets</small><b>${counts.open}</b><span class="muted">${counts.total} in total</span></a>
       <a class="card stat" href="/account/downloads"><small>Desktop app</small><b>${latest ? `v${latest.version}` : 'Coming soon'}</b><span class="muted">Windows x64</span></a>
     </div>
-    <h2>Quick actions</h2><div class="actions left"><a class="btn" href="/account/settings">${icon('user-pen')} Edit profile</a><a class="btn ghost" href="/account/tickets/new">${icon('plus')} New ticket</a><a class="btn ghost" href="/pricing">${icon('gem')} View plans</a></div>
+    <h2>Quick actions</h2><div class="actions left"><a class="btn" href="/account/settings">${icon('user-pen')} Edit profile</a><a class="btn ghost" href="/account/tickets/new">${icon('plus')} New ticket</a></div>
     <h2>Recent tickets</h2>${table(['Subject', 'Status', 'Updated'], tickets.map((t) => [html`<a href="/account/tickets/${t.id}">${t.subject}</a>`, badge(t.status), dateTime(t.updated_at)]), 'You have not opened any tickets.')}`);
 });
 

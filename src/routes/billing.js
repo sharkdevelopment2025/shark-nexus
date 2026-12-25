@@ -6,7 +6,6 @@ import { html, icon, money, date } from '../lib/html.js';
 import { page, csrfField, badge, baseUrl, field } from '../views/layout.js';
 import { requireUser, rateLimit } from '../lib/auth.js';
 import { accountNav, activeSubscription } from './account.js';
-import { getPlans } from './public.js';
 import { activeVoucher, redeemCode } from '../lib/codes.js';
 
 let client;
@@ -159,9 +158,7 @@ router.get('/account/subscription', requireUser, async (req, res) => {
       }
     } catch (e) { console.error('stripe: confirm checkout:', e.message); }
   }
-  const [sub, plans, voucher] = await Promise.all([activeSubscription(req.user.id), getPlans(), activeVoucher(req.user.id)]);
-  const options = plans.filter((p) => p.id !== 'free').flatMap((p) => [['month', p.monthly_pence], ['year', p.annual_pence]].map(([interval, pence]) => ({ p, interval, pence })))
-    .filter((o) => sub && !(o.p.id === sub.plan && o.interval === sub.billing_interval));
+  const [sub, voucher] = await Promise.all([activeSubscription(req.user.id), activeVoucher(req.user.id)]);
   page(req, res, {
     title: 'Subscription', noindex: true, side: accountNav(req),
     body: html`<h1>Subscription management</h1>
@@ -176,12 +173,9 @@ router.get('/account/subscription', requireUser, async (req, res) => {
               : html`<form method="post" action="/billing/cancel" data-confirm="Cancel at the end of the current billing period?">${csrfField(res)}<button class="btn danger">Cancel subscription</button></form>`}
           </div>`
         : voucher ? html`<p>Free access from a redeem code until ${date(voucher.ends_at)}.</p>`
-        : html`<p class="muted">You are on the Free plan.</p><a class="btn" href="/pricing">${icon('gem')} See paid plans</a>`}</div>
+        : html`<p class="muted">You are on the Free plan.</p>`}</div>
       ${sub ? '' : html`<form class="card" method="post" action="/billing/redeem">${csrfField(res)}<h2>Redeem a code</h2>
         ${field('Code', 'code', { required: true, max: 60, placeholder: 'SNX-XXXX-XXXX-XXXX' })}<button class="btn">${icon('gift')} Redeem</button></form>`}
-      ${sub && !sub.cancel_at_period_end && ['active', 'trialing'].includes(sub.status) ? html`<h2>Change plan</h2><p class="muted">Changes apply now. Stripe charges or credits the difference for the time left.</p>
-        <div class="grid two">${options.map((o) => html`<form class="card" method="post" action="/billing/change" data-confirm="Change to ${o.p.name}, billed per ${o.interval}?">${csrfField(res)}<input type="hidden" name="plan" value="${o.p.id}"><input type="hidden" name="interval" value="${o.interval}">
-          <h3>${o.p.name}</h3><p>${money(o.pence)} per ${o.interval}</p><button class="btn ghost">Switch</button></form>`)}</div>` : ''}
       <p><a class="link" href="/account/payments">View payment history ${icon('arrow-right')}</a></p>`,
   });
 });
