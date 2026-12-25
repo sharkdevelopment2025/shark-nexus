@@ -205,6 +205,19 @@ CREATE TABLE IF NOT EXISTS redemptions (
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (code_id, user_id)
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_set boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS nexus_links (
+  user_id int PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+  nexus_id text UNIQUE NOT NULL,
+  token text NOT NULL DEFAULT '',
+  username text NOT NULL,
+  display_name text NOT NULL,
+  avatar text,
+  badges jsonb NOT NULL DEFAULT '[]',
+  pro_until timestamptz,
+  linked_at timestamptz NOT NULL DEFAULT now(),
+  synced_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS audit_logs (
   id serial PRIMARY KEY,
   actor_id int,

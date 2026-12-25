@@ -10,6 +10,8 @@ import { router as publicRoutes } from './routes/public.js';
 import { router as accountRoutes } from './routes/account.js';
 import { router as adminRoutes } from './routes/admin.js';
 import { router as billingRoutes, webhook } from './routes/billing.js';
+import { router as nexusRoutes } from './routes/nexus.js';
+import { APP_URL } from './lib/nexus.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const app = express();
@@ -19,7 +21,7 @@ app.use(compression());
 
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'self' https://railway.com https://*.railway.com",
+    'Content-Security-Policy': `default-src 'self'; img-src 'self' data: ${new URL(APP_URL).origin}; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'self' https://railway.com https://*.railway.com`,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -79,7 +81,7 @@ app.use(async (req, res, next) => {
   next();
 });
 
-app.use(publicRoutes, accountRoutes, billingRoutes, adminRoutes);
+app.use(publicRoutes, accountRoutes, nexusRoutes, billingRoutes, adminRoutes);
 
 const errorPage = (req, res, status, title, message) => {
   res.locals.csrf ||= '';

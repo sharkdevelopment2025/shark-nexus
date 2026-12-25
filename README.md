@@ -12,6 +12,7 @@ Website, accounts, admin panel and Stripe subscriptions for Shark Gaming Technol
 - `ADMIN_SETUP_CODE`: open `/admin-setup` once to create the owner account
 - `STRIPE_SECRET_KEY`: then use Admin > Payments > Set up Stripe webhook
 - Optional: `STRIPE_WEBHOOK_SECRET`, `APP_URL` (custom domain), `MAX_INSTALLER_MB`
+- Optional: `NEXUS_APP_URL` (default `https://app.sharknexus.co.uk`), the app server behind "Log in with Shark Nexus". It must allow this website's address: `https://www.sharknexus.co.uk` and `https://sharknexus.co.uk` by default, or `WEBSITE_URL` in the app server's `server.env`.
 
 Installers uploaded in the admin panel are stored in Postgres.
 
