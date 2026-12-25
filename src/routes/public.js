@@ -5,7 +5,7 @@ import { page, pageHead, prose, field, csrfField, baseUrl } from '../views/layou
 import { chatMock, voiceMock, videoMock, modMock, themeMock } from '../views/mockups.js';
 import { rateLimit } from '../lib/auth.js';
 
-const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
+export const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
 const ANDROID_URL = `${DOWNLOAD_URL}/android`;
 const IOS_URL = `${DOWNLOAD_URL}/ios`;
 
