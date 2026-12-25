@@ -78,7 +78,7 @@ const PASSWORD = 'correct-horse-battery';
 let userId, ticketId;
 
 test('every public page renders', async () => {
-  for (const p of ['/', '/features', '/download', '/pricing', '/about', '/communities', '/help', '/help?q=password', '/contact', '/login', '/register', '/privacy', '/terms', '/sitemap.xml', '/robots.txt', '/site.webmanifest', '/health']) {
+  for (const p of ['/', '/features', '/download', '/about', '/communities', '/help', '/help?q=password', '/contact', '/login', '/register', '/privacy', '/terms', '/sitemap.xml', '/robots.txt', '/site.webmanifest', '/health']) {
     assert.equal((await anon(p)).status, 200, p);
   }
   for (const p of ['/nope', '/help/nope', '/download/windows/1']) assert.equal((await anon(p)).status, 404, p);
@@ -183,7 +183,9 @@ test('content editing shows up on the public site', async () => {
   await owner.post(`/admin/articles/${a.id}/delete`);
   assert.equal((await anon('/help/sonar-setup')).status, 404);
   await owner.post('/admin/pricing/pro', { name: 'Nexus Pro', tagline: 't', monthly: '5.49', annual: '54.90', features: 'One' });
-  assert.match((await anon('/pricing')).text, /£5\.49/);
+  assert.equal((await one("SELECT monthly_pence FROM plans WHERE id='pro'")).monthly_pence, 549);
+  assert.equal((await anon('/pricing')).location, '/');
+  assert.doesNotMatch((await anon('/')).text, /£|href="\/pricing"/);
   await owner.post('/admin/pricing/pro', { name: 'Nexus Pro', tagline: 't', monthly: '4.99', annual: '49.90', features: 'One' });
 });
 

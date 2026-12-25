@@ -10,7 +10,7 @@ export const brand = () => html`<a class="brand" href="/" aria-label="Shark Nexu
 
 export const csrfField = (res) => html`<input type="hidden" name="_csrf" value="${res.locals.csrf}">`;
 
-const NAV = [['/features', 'Features'], ['/communities', 'Communities'], ['/pricing', 'Pricing'], ['/download', 'Download'], ['/help', 'Help'], ['/about', 'About']];
+const NAV = [['/features', 'Features'], ['/communities', 'Communities'], ['/download', 'Download'], ['/help', 'Help'], ['/about', 'About']];
 
 function header(req, res) {
   const cur = (href) => (req.path === href || req.path.startsWith(`${href}/`) ? raw('aria-current="page"') : '');
@@ -33,7 +33,7 @@ function header(req, res) {
 const footer = () => html`<footer class="site-footer"><div class="wrap">
   <div class="foot-grid">
     <div>${brand()}<p class="muted">The next-generation gaming communication and community platform by Shark Gaming Technologies.</p></div>
-    <nav aria-label="Product"><h2>Product</h2><a href="/features">Features</a><a href="/download">Download</a><a href="/pricing">Pricing</a><a href="/communities">Communities</a></nav>
+    <nav aria-label="Product"><h2>Product</h2><a href="/features">Features</a><a href="/download">Download</a><a href="/communities">Communities</a></nav>
     <nav aria-label="Company"><h2>Company</h2><a href="/about">About us</a><a href="/contact">Contact</a><a href="/contact?type=partnerships">Partnerships</a></nav>
     <nav aria-label="Support"><h2>Support</h2><a href="/help">Help Centre</a><a href="/account/tickets">Support tickets</a><a href="/account/settings">Account settings</a></nav>
     <nav aria-label="Legal"><h2>Legal</h2><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav>
