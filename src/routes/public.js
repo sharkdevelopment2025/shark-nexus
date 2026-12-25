@@ -5,9 +5,11 @@ import { page, pageHead, prose, field, csrfField, baseUrl } from '../views/layou
 import { chatMock, voiceMock, videoMock, modMock, themeMock } from '../views/mockups.js';
 import { rateLimit } from '../lib/auth.js';
 
-const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download/android';
+const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
+const ANDROID_URL = `${DOWNLOAD_URL}/android`;
+const IOS_URL = `${DOWNLOAD_URL}/IOS`;
 
-const mobileButtons = () => html`<a class="btn ghost" href="${DOWNLOAD_URL}">${icon('smartphone')} Download Android APK</a><button class="btn ghost" type="button" disabled>${icon('clock')} iOS coming soon</button>`;
+const mobileButtons = () => html`<a class="btn ghost" href="${ANDROID_URL}">${icon('smartphone')} Download Android APK</a><a class="btn ghost" href="${IOS_URL}">${icon('smartphone')} Download for iPhone</a>`;
 
 export const router = Router();
 
