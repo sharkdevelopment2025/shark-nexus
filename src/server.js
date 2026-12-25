@@ -10,7 +10,7 @@ import { router as publicRoutes } from './routes/public.js';
 import { router as accountRoutes } from './routes/account.js';
 import { router as adminRoutes } from './routes/admin.js';
 import { router as nexusRoutes } from './routes/nexus.js';
-import { APP_URL } from './lib/nexus.js';
+import { APP_URL, syncLinks } from './lib/nexus.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const app = express();
@@ -110,3 +110,4 @@ if (!process.env.VERCEL) {
 // expired rows are already ignored by every query; this only tidies them away
 const sweep = () => q('DELETE FROM sessions WHERE expires_at < now()').then(() => q('DELETE FROM password_resets WHERE expires_at < now()')).catch((e) => console.error(e.message));
 setInterval(sweep, 6 * 3_600_000).unref();
+setInterval(() => syncLinks().catch((e) => console.error('nexus sync:', e.message)), 15 * 60_000).unref();

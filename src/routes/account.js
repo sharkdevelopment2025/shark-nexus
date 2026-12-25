@@ -5,7 +5,7 @@ import { page, field, csrfField, badge, table } from '../views/layout.js';
 import { hashPassword, verifyPassword, DUMMY_HASH, passwordProblem, startSession, requireUser, rateLimit, token, sha256, safeEqual, setCookie, PERMISSIONS, audit } from '../lib/auth.js';
 import { latestDownload, DOWNLOAD_URL } from './public.js';
 import { activeVoucher, redeemCode } from '../lib/codes.js';
-import { nexusReady } from '../lib/nexus.js';
+import { APP_URL, appPlan, freshLink, nexusReady } from '../lib/nexus.js';
 
 export const router = Router();
 
@@ -173,23 +173,33 @@ router.post('/reset/:token', rateLimit('reset', 10, 600_000), async (req, res, n
 
 export const accountNav = (req) => {
   const items = [['/dashboard', 'Overview', 'layout-dashboard'], ['/account/settings', 'Account settings', 'settings'], ['/account/security', 'Security', 'shield'], ['/account/connections', 'Connections', 'link'],
-    ['/account/redeem', 'Redeem a code', 'gift'], ['/account/downloads', 'Downloads', 'download'], ['/account/tickets', 'Support tickets', 'ticket']];
+    ['/account/plan', 'My plan', 'gem'], ['/account/redeem', 'Redeem a code', 'gift'], ['/account/downloads', 'Downloads', 'download'], ['/account/tickets', 'Support tickets', 'ticket']];
   return html`<aside class="side"><div class="who"><span class="av" style="--h:265">${req.user.display_name[0]?.toUpperCase()}</span><div><b>${req.user.display_name}</b><small>@${req.user.username}</small></div></div>
     <nav aria-label="Account">${items.map(([h, l, i]) => html`<a href="${h}" class="${req.originalUrl.split('?')[0] === h || (h !== '/dashboard' && req.originalUrl.startsWith(`${h}/`)) ? 'on' : ''}">${icon(i)} ${l}</a>`)}</nav></aside>`;
 };
 
 const render = (req, res, title, body) => page(req, res, { title, noindex: true, side: accountNav(req), body });
 
+// One answer to "what plan is this person on?": a Community Pro code, Nexus Pro from the app, then any other code.
+function currentPlan(voucher, link) {
+  const app = appPlan(link);
+  if (voucher && (voucher.plan !== 'pro' || !app)) return { name: voucher.plan_name, line: `Code access until ${date(voucher.ends_at)}` };
+  if (app) return { name: app.plan_name, line: `From the app. ${appEnds(app)}` };
+  return null;
+}
+const appEnds = (app) => (app.forever ? 'Never runs out' : `${app.renews ? 'Renews' : 'Ends'} ${date(app.until)}`);
+
 router.get('/dashboard', requireUser, async (req, res) => {
-  const [latest, counts, tickets, voucher] = await Promise.all([
+  const [latest, counts, tickets, voucher, link] = await Promise.all([
     latestDownload(),
     one(`SELECT count(*) FILTER (WHERE status<>'closed')::int AS open, count(*)::int AS total FROM tickets WHERE user_id=$1`, [req.user.id]),
     q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 4', [req.user.id]),
-    activeVoucher(req.user.id),
+    activeVoucher(req.user.id), freshLink(req.user.id),
   ]);
+  const plan = currentPlan(voucher, link);
   render(req, res, 'Dashboard', html`<h1>Welcome, ${req.user.display_name}</h1>
     <div class="grid three">
-      <a class="card stat" href="/account/redeem"><small>Redeem codes</small><b>${voucher?.plan_name || 'None'}</b><span class="muted">${voucher ? `Code access until ${date(voucher.ends_at)}` : 'Redeem a code'}</span></a>
+      <a class="card stat" href="/account/plan"><small>Current plan</small><b>${plan?.name || 'Free'}</b><span class="muted">${plan?.line || 'See your plan'}</span></a>
       <a class="card stat" href="/account/tickets"><small>Open tickets</small><b>${counts.open}</b><span class="muted">${counts.total} in total</span></a>
       <a class="card stat" href="${latest ? '/account/downloads' : DOWNLOAD_URL}"><small>Desktop app</small><b>${latest ? `v${latest.version}` : 'Out now'}</b><span class="muted">Windows x64</span></a>
     </div>
@@ -295,8 +305,26 @@ router.post('/account/redeem', requireUser, rateLimit('redeem', 10, 600_000), as
   res.redirect(303, '/account/redeem');
 });
 
-// the old subscription pages are gone; keep bookmarks working
-router.get('/account/subscription', (_req, res) => res.redirect(302, '/account/redeem'));
+// Plans live in the Shark Nexus app. This page only shows them; nothing is bought or changed here.
+router.get('/account/plan', requireUser, async (req, res) => {
+  const [voucher, link, ready] = await Promise.all([activeVoucher(req.user.id), freshLink(req.user.id, 15_000), nexusReady(req)]);
+  const plan = currentPlan(voucher, link);
+  const pro = appPlan(link);
+  const boosts = link?.subscription?.boosts;
+  const action = link ? 'Reconnect' : 'Link';
+  render(req, res, 'My plan', html`<h1>My plan</h1>
+    <div class="card"><small class="muted">Current plan</small><h2>${plan?.name || 'Free'}</h2><p class="muted">${plan?.line || 'You are on the Free plan.'}</p></div>
+    ${link?.token ? html`<div class="card"><h2>In the Shark Nexus app</h2><p class="muted">Linked to @${link.username}</p>
+      <dl class="app-plan"><dt>Nexus Pro</dt><dd>${pro ? html`${badge('active')} ${appEnds(pro)}` : 'Not active'}</dd>
+        <dt>Paid boosts</dt><dd>${boosts ? `${boosts.count}, ${boosts.renews ? 'renews' : 'ends'} ${date(boosts.until)}` : 'None'}</dd></dl>
+      ${pro?.late ? html`<p class="notice">${icon('triangle-alert')} <span>Your last app payment failed. Update your card in the app to keep Pro.</span></p>` : ''}
+      <p class="muted">To change it, open Settings &gt; Nexus Pro in the app.</p>
+      <div class="actions left"><a class="btn ghost" href="${APP_URL}/app/">${icon('external-link')} Open the app</a></div></div>`
+    : html`<div class="card"><h2>Shark Nexus app</h2><p class="muted">${action} your app account to see your Nexus Pro and boosts here.</p>
+      ${ready ? html`<div class="actions left"><a class="btn" href="/account/connections">${icon('link')} ${action} Shark Nexus</a></div>` : ''}</div>`}`);
+});
+// the old subscription and payment pages are gone; keep bookmarks working
+router.get('/account/subscription', (_req, res) => res.redirect(302, '/account/plan'));
 router.get('/account/payments', (_req, res) => res.redirect(302, '/dashboard'));
 
 router.get('/account/downloads', requireUser, async (req, res) => {

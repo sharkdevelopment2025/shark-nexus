@@ -99,7 +99,7 @@ router.get(HOME, requireUser, async (req, res) => {
   page(req, res, {
     title: 'Connections', noindex: true, side: accountNav(req),
     body: html`<h1>Connections</h1><div class="card"><h2>Shark Nexus app</h2>
-      ${!link ? html`<p class="muted">Link your app account to log in here with one click and show your app picture, badges and Pro.</p>${start('Link Shark Nexus')}`
+      ${!link ? html`<p class="muted">Link your app account to log in here with one click and show your app picture, badges, Pro and boosts.</p>${start('Link Shark Nexus')}`
         : html`${nexusCard(link)}
           ${link.token ? '' : html`<p class="notice">${icon('info')} <span>This link was turned off in the app. Reconnect to see your picture, badges and Pro again.</span></p>`}
           <div class="actions left">${link.token ? html`<a class="btn ghost" href="${APP_URL}/app/">${icon('external-link')} Open Shark Nexus</a>` : start('Reconnect')}

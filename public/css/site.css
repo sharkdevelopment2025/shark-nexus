@@ -364,3 +364,4 @@ dt{color:var(--muted)}dd{overflow-wrap:anywhere}
 .nexus-link img{border-radius:32%;object-fit:cover;flex:none}
 .nexus-link .av{font-size:1.45rem}
 .nexus-badges{display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.35rem}
+.app-plan{margin:1rem 0}
