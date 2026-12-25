@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS nexus_links (
   linked_at timestamptz NOT NULL DEFAULT now(),
   synced_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE nexus_links ADD COLUMN IF NOT EXISTS subscription jsonb;
 CREATE TABLE IF NOT EXISTS audit_logs (
   id serial PRIMARY KEY,
   actor_id int,

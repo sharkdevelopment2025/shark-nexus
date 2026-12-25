@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { appPlan, linkOf } from '../lib/nexus.js';
 import { createHash } from 'node:crypto';
 import busboy from 'busboy';
 import { q, one, pool } from '../db.js';
@@ -38,8 +39,9 @@ const render = (req, res, title, body) => page(req, res, {
 const back = (res, url, type, text) => { res.flash(type, text); res.redirect(303, url); };
 const id = (req) => { const n = Number(req.params.id); return Number.isInteger(n) && n > 0 && n < 2 ** 31 ? n : 0; };
 const stat = (label, value, note) => html`<div class="card stat"><small>${label}</small><b>${value}</b>${note ? html`<span class="muted">${note}</span>` : ''}</div>`;
-// everyone currently holding access from a redeem code
-const HOLDERS = 'SELECT user_id, plan FROM redemptions WHERE ends_at > now()';
+// everyone currently holding a plan, from a redeem code or from the Shark Nexus app
+const HOLDERS = `SELECT user_id, plan FROM redemptions WHERE ends_at > now()
+  UNION SELECT user_id, 'pro' FROM nexus_links WHERE token<>'' AND pro_until > now()`;
 
 router.get('/admin', async (req, res) => {
   const [u, s, t, recent] = await Promise.all([
@@ -53,7 +55,7 @@ router.get('/admin', async (req, res) => {
   ]);
   const messages = (await one("SELECT count(*)::int n FROM contact_messages WHERE status='new'")).n;
   render(req, res, 'Overview', html`<h1>Overview</h1>
-    <h2>Users</h2><div class="grid four">${stat('Registered users', u.total, `${u.suspended} suspended`)}${stat('New registrations', u.week, `last 7 days · ${u.month} in 30`)}${stat('Without a code', u.free)}${stat('Nexus Pro codes', s.pro, 'active members')}${stat('Community Pro codes', s.community, 'active members')}</div>
+    <h2>Users</h2><div class="grid four">${stat('Registered users', u.total, `${u.suspended} suspended`)}${stat('New registrations', u.week, `last 7 days · ${u.month} in 30`)}${stat('Free users', u.free)}${stat('Nexus Pro users', s.pro, 'from the app or a code')}${stat('Community Pro users', s.community, 'from a code')}</div>
     <h2>Support</h2><div class="grid four">${stat('Open tickets', t.open, `${t.urgent} urgent`)}${stat('Awaiting customer', t.pending)}${stat('Closed tickets', t.closed)}${stat('New contact messages', messages)}</div>
     ${can(req.user, 'users') ? html`<h2>Latest registrations</h2>${table(['User', 'Email', 'Joined'], recent.map((r) => [html`<a href="/admin/users/${r.id}">${r.username}</a>`, r.email, dateTime(r.created_at)]))}` : ''}`);
 });
@@ -68,16 +70,18 @@ router.get('/admin/users', requirePermission('users'), async (req, res) => {
     FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.email ILIKE $1 OR p.username ILIKE $1 OR p.display_name ILIKE $1 ORDER BY u.created_at DESC LIMIT 26 OFFSET $2`, [like, (pageNo - 1) * 25]);
   render(req, res, 'Users', html`<h1>User management</h1>
     <form class="search" role="search"><label class="sr" for="q">Search users</label>${icon('search')}<input id="q" name="q" type="search" value="${term}" placeholder="Email, username or name"><button class="btn">Search</button></form>
-    ${table(['Username', 'Email', 'Code access', 'Role', 'Status', 'Joined'], users.slice(0, 25).map((u) => [html`<a href="/admin/users/${u.id}">${u.username}</a>`, u.email, u.plan || '—', u.role, badge(u.status), date(u.created_at)]), 'No users match.')}
+    ${table(['Username', 'Email', 'Plan', 'Role', 'Status', 'Joined'], users.slice(0, 25).map((u) => [html`<a href="/admin/users/${u.id}">${u.username}</a>`, u.email, u.plan || 'free', u.role, badge(u.status), date(u.created_at)]), 'No users match.')}
     <p class="pager">${pageNo > 1 ? html`<a class="btn ghost sm" href="?q=${encodeURIComponent(term)}&page=${pageNo - 1}">Previous</a>` : ''}${users.length > 25 ? html`<a class="btn ghost sm" href="?q=${encodeURIComponent(term)}&page=${pageNo + 1}">Next</a>` : ''}</p>`);
 });
 
+const appLine = (link) => { const p = appPlan(link); return !link.token ? 'Disconnected' : !p ? 'No' : p.forever ? 'Never runs out' : `${p.paid ? 'Paid' : 'Given or redeemed'}, ${p.renews ? 'renews' : 'ends'} ${date(p.until)}`; };
 const findUser = (uid) => one('SELECT u.*, p.username, p.display_name, p.bio, p.country FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$1', [uid]);
 
 async function userView(req, res, u, resetLink) {
-  const [tickets, redeemed] = await Promise.all([
+  const [tickets, redeemed, link] = await Promise.all([
     q('SELECT * FROM tickets WHERE user_id=$1 ORDER BY updated_at DESC LIMIT 20', [u.id]),
     q('SELECT r.*, c.code FROM redemptions r JOIN redeem_codes c ON c.id=r.code_id WHERE r.user_id=$1 ORDER BY r.created_at DESC', [u.id]),
+    linkOf(u.id),
   ]);
   render(req, res, u.username, html`<p class="crumbs"><a href="/admin/users">Users</a> / ${u.username}</p>
     <div class="title-row"><h1>${u.display_name}</h1>${badge(u.status)}</div>
@@ -88,6 +92,7 @@ async function userView(req, res, u, resetLink) {
           <form method="post" action="/admin/users/${u.id}/status" ${u.status === 'active' ? raw('data-confirm="Suspend this account and sign it out everywhere?"') : ''}>${csrfField(res)}<input type="hidden" name="status" value="${u.status === 'active' ? 'suspended' : 'active'}"><button class="btn ${u.status === 'active' ? 'danger' : ''}">${u.status === 'active' ? 'Suspend account' : 'Reinstate account'}</button></form>
           <form method="post" action="/admin/users/${u.id}/reset">${csrfField(res)}<button class="btn ghost">Create password reset link</button></form>`}
       </div></div>
+    <h2>Shark Nexus app</h2>${table(['App username', 'Nexus Pro', 'Paid boosts', 'Checked'], link ? [[`@${link.username}`, appLine(link), link.subscription?.boosts?.count || 0, dateTime(link.synced_at)]] : [], 'No app account linked.')}
     <h2>Redeemed codes</h2>${table(['Code', 'Plan', 'Redeemed', 'Access until'], redeemed.map((r) => [r.code, r.plan, date(r.created_at), date(r.ends_at)]), 'No codes redeemed.')}
     <h2>Tickets</h2>${table(['Subject', 'Status'], tickets.map((t) => [can(req.user, 'support') ? html`<a href="/admin/tickets/${t.id}">${t.subject}</a>` : t.subject, badge(t.status)]), 'No tickets.')}`);
 }

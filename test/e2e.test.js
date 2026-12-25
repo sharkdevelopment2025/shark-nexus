@@ -40,6 +40,7 @@ Object.assign(process.env, {
 });
 const { server } = await import('../src/server.js');
 const { pool, q, one } = await import('../src/db.js');
+const { syncLinks } = await import('../src/lib/nexus.js');
 const BASE = 'http://127.0.0.1:18099';
 after(async () => { server.closeAllConnections(); server.close(); fakeApp.closeAllConnections(); fakeApp.close(); await pool.end(); });
 
@@ -199,7 +200,8 @@ test('no subscriptions or payments anywhere', async () => {
     assert.doesNotMatch((await anon(p)).text, /subscription|£|paid plan|stripe|billing/i, p);
   }
   assert.doesNotMatch((await user('/dashboard')).text, /subscription|payment/i);
-  assert.equal((await user('/account/subscription')).location, '/account/redeem');
+  assert.doesNotMatch((await user('/account/plan')).text, /<form[^>]*(billing|checkout)|£/i, 'the plan page only shows what is in the app');
+  assert.equal((await user('/account/subscription')).location, '/account/plan');
   assert.equal((await anon('/pricing')).location, '/');
   for (const p of ['/admin/subscriptions', '/admin/payments', '/admin/pricing']) assert.equal((await owner(p)).status, 404, p);
 });
@@ -231,7 +233,7 @@ test('redeem codes: create, redeem once, limits and disabling', async () => {
   assert.equal((await one("SELECT count(*)::int n FROM redemptions r JOIN users u ON u.id=r.user_id WHERE u.email='late@example.com'")).n, 0);
   assert.match((await member('/dashboard')).text, /Code access until/);
   assert.match((await owner('/admin/codes')).text, /gifted@example\.com/);
-  assert.match((await owner('/admin')).text, /Nexus Pro codes/);
+  assert.match((await owner('/admin')).text, /Nexus Pro users/);
   assert.equal((await owner('/admin/users')).status, 200);
 });
 
@@ -276,6 +278,22 @@ test('log in with Shark Nexus: new account, existing account, linking and unlink
   assert.equal((await one("SELECT count(*)::int n FROM nexus_links WHERE nexus_id='NX1' AND user_id=$1", [made.id])).n, 1, 'an account linked elsewhere stays put');
   await finish(thief, await start(thief), { user: gifted });
   assert.match((await thief('/account/connections')).text, /@gifted/);
+
+  // Pro and boosts from the app become this website's plan
+  assert.match((await fan('/dashboard')).text, /Nexus Pro[\s\S]*From the app/);
+  const until = '2098-05-06T12:00:00Z';
+  app.user = { ...person, proUntil: until, subscription: { pro: { paid: true, renews: true, until }, boosts: { count: 7, renews: false, until } } };
+  await q("UPDATE nexus_links SET synced_at=now() - interval '1 hour' WHERE nexus_id='NX1'");
+  const plan = (await fan('/account/plan')).text;
+  assert.match(plan, /Renews 6 May 2098/);
+  assert.match(plan, /7, ends 6 May 2098/);
+  assert.match((await owner(`/admin/users/${made.id}`)).text, /Paid, renews 6 May 2098/);
+  assert.match((await owner('/admin/users?q=app.fan')).text, /<td data-label="Plan">pro/);
+  app.user = { ...person, proUntil: null, subscription: { pro: null, boosts: null } };
+  await q("UPDATE nexus_links SET synced_at=now() - interval '2 hours' WHERE nexus_id='NX1'");
+  await syncLinks();
+  assert.match((await fan('/dashboard')).text, /<b>Free<\/b>/, 'ends here when it ends in the app');
+  app.user = gifted;
 
   // turned off inside the app: the profile goes, but logging in again still finds the account
   app.revoked = true;
