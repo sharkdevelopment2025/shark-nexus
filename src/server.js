@@ -9,7 +9,6 @@ import { loadUser, parseCookies, setCookie, token, safeEqual } from './lib/auth.
 import { router as publicRoutes } from './routes/public.js';
 import { router as accountRoutes } from './routes/account.js';
 import { router as adminRoutes } from './routes/admin.js';
-import { router as billingRoutes, webhook } from './routes/billing.js';
 import { router as nexusRoutes } from './routes/nexus.js';
 import { APP_URL } from './lib/nexus.js';
 
@@ -21,7 +20,7 @@ app.use(compression());
 
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': `default-src 'self'; img-src 'self' data: ${new URL(APP_URL).origin}; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'self' https://railway.com https://*.railway.com`,
+    'Content-Security-Policy': `default-src 'self'; img-src 'self' data: ${new URL(APP_URL).origin}; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://railway.com https://*.railway.com`,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -41,8 +40,6 @@ app.use((req, res, next) => ensureDatabase().then(() => next(), (e) => {
   res.status(503).type('text').send(`Shark Nexus is temporarily unavailable. ${databaseProblem(e)}`);
 }));
 
-// Stripe needs the raw body, so it is mounted before any body parsing or CSRF checks
-app.use(webhook);
 app.use(express.urlencoded({ extended: false, limit: '200kb' }));
 
 app.use(async (req, res, next) => {
@@ -81,7 +78,7 @@ app.use(async (req, res, next) => {
   next();
 });
 
-app.use(publicRoutes, accountRoutes, nexusRoutes, billingRoutes, adminRoutes);
+app.use(publicRoutes, accountRoutes, nexusRoutes, adminRoutes);
 
 const errorPage = (req, res, status, title, message) => {
   res.locals.csrf ||= '';
