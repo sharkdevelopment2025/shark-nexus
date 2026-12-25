@@ -5,7 +5,7 @@ import { page, pageHead, prose, field, csrfField, baseUrl } from '../views/layou
 import { chatMock, voiceMock, videoMock, modMock, themeMock } from '../views/mockups.js';
 import { rateLimit } from '../lib/auth.js';
 
-const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
+const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download/android';
 
 const mobileButtons = () => html`<a class="btn ghost" href="${DOWNLOAD_URL}">${icon('smartphone')} Download Android APK</a><button class="btn ghost" type="button" disabled>${icon('clock')} iOS coming soon</button>`;
 
