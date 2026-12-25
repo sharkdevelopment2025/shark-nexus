@@ -7,6 +7,8 @@ import { rateLimit } from '../lib/auth.js';
 
 const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
 
+const mobileButtons = () => html`<a class="btn ghost" href="${DOWNLOAD_URL}">${icon('smartphone')} Download Android APK</a><button class="btn ghost" type="button" disabled>${icon('clock')} iOS coming soon</button>`;
+
 export const router = Router();
 
 export const getSettings = async () => Object.fromEntries((await q('SELECT key, value FROM settings')).map((r) => [r.key, r.value]));
@@ -63,6 +65,7 @@ router.get('/', async (req, res) => {
       <h1>${lines.map((l) => html`<span>${l.trim()} </span>`)}</h1>
       <p class="lead">${s.hero_subtitle}</p>
       <div class="actions"><a class="btn lg" href="${DOWNLOAD_URL}">${icon('download')} Download Shark Nexus</a><a class="btn lg ghost" href="/features">Explore Features</a><a class="btn lg ghost" href="${req.user ? '/dashboard' : '/register'}">${req.user ? 'Your Dashboard' : 'Create Account'}</a></div>
+      <div class="actions">${mobileButtons()}</div>
       <div class="hero-mock">${chatMock()}<p class="caption">Illustrative interface preview</p></div>
     </div></section>
     <section><div class="wrap center"><p class="eyebrow">The platform</p><h2>${s.showcase_title}</h2><p class="lead">${s.showcase_intro}</p>
@@ -142,6 +145,8 @@ router.get('/download', async (req, res) => {
               <a class="btn lg block" href="/download/windows/${latest.id}" rel="nofollow">${icon('download')} Download for Windows</a>
               ${latest.sha256 ? html`<p class="muted hash">SHA-256: <code>${latest.sha256}</code></p>` : ''}`
             : html`<a class="btn lg block" href="${DOWNLOAD_URL}">${icon('download')} Download for Windows</a>`}
+          <h3>Android and iOS</h3>
+          <div class="actions">${mobileButtons()}</div>
         </div><div>${chatMock()}<p class="caption">Illustrative interface preview</p></div></section>
         <section class="split top"><div class="card"><h2>${icon('list-checks')} System requirements</h2>${prose(s.system_requirements)}</div>
           <div class="card"><h2>${icon('package-open')} Installation instructions</h2>${prose(s.install_instructions)}</div></section>

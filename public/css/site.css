@@ -353,3 +353,4 @@ dt{color:var(--muted)}dd{overflow-wrap:anywhere}
   .compare th,.compare td{padding:.55rem .4rem;font-size:.76rem}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}.js .reveal{opacity:1;transform:none}}
+.dl h3{margin-top:1.6rem}
