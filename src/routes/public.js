@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { q, one, pool } from '../db.js';
 import { html, raw, icon, date, bytes } from '../lib/html.js';
 import { page, pageHead, prose, field, csrfField, baseUrl } from '../views/layout.js';
-import { chatMock, voiceMock, videoMock, modMock, themeMock } from '../views/mockups.js';
+import { shot, phones } from '../views/shots.js';
 import { rateLimit } from '../lib/auth.js';
 
 export const DOWNLOAD_URL = 'https://app.sharknexus.co.uk/download';
@@ -24,6 +24,17 @@ export const HELP_CATEGORIES = [
 ];
 export const CONTACT_TYPES = [['general', 'General enquiry'], ['technical', 'Technical support'], ['business', 'Business enquiry'], ['partnerships', 'Partnerships']];
 
+// What there is to do together, beyond talking. Shown on the home and features pages.
+const PLAY = [
+  ['globe', 'SharkWorld', 'Walk around Nexus Plaza in 3D as your own character. Meet people, chat and dance by the stage.'],
+  ['house', 'SharkLand', 'Claim a free plot, build a home on it with friends and choose who can visit.'],
+  ['blocks', 'SharkCreator', 'Make obstacle courses from ready-made parts, publish them and race for the best time.'],
+  ['ticket', 'Bingo Hall', '90-ball bingo with the traditional calls. Always free to join, with prizes set by our team.'],
+  ['swords', 'SharkGames', 'Chess, checkers, Four in a Row and tic-tac-toe, against friends, new people or the computer.'],
+  ['newspaper', 'Feed', 'Post pictures and clips, follow people and see what everyone has been making.'],
+];
+const playCards = () => html`<div class="grid three">${PLAY.map(([i, t, d]) => html`<article class="card feature reveal"><span class="chip">${icon(i)}</span><h3>${t}</h3><p class="muted">${d}</p></article>`)}</div>`;
+
 const cta = (req) => html`<section class="cta"><div class="wrap card glow">
   <img src="/img/icon.webp" alt="Shark Nexus icon" width="180" height="180" loading="lazy">
   <div><h2>Ready to dive in?</h2><p class="lead">Claim your username and bring your crew together.</p>
@@ -32,10 +43,10 @@ const cta = (req) => html`<section class="cta"><div class="wrap card glow">
 router.get('/', async (req, res) => {
   const [s, features] = await Promise.all([getSettings(), q('SELECT * FROM features WHERE published ORDER BY position, id LIMIT 8')]);
   const lines = s.hero_headline.match(/[^.!?]+[.!?]*/g) || [s.hero_headline];
-  const showcase = (id, eyebrow, title, text, points, mock, flip) => html`<section class="showcase ${flip ? 'flip' : ''}" id="${id}"><div class="wrap split">
+  const showcase = (id, eyebrow, title, text, points, picture, flip) => html`<section class="showcase ${flip ? 'flip' : ''}" id="${id}"><div class="wrap split">
     <div class="reveal"><p class="eyebrow">${eyebrow}</p><h2>${title}</h2><p class="lead">${text}</p>
       <ul class="ticks">${points.map((p) => html`<li>${icon('check')} ${p}</li>`)}</ul></div>
-    <div class="reveal">${mock}</div></div></section>`;
+    <div class="reveal">${picture}</div></div></section>`;
   const org = { '@context': 'https://schema.org', '@type': 'Organization', name: 'Shark Gaming Technologies', url: baseUrl(req), logo: `${baseUrl(req)}/img/icon-512.png` };
   page(req, res, {
     body: html`<section class="hero"><div class="wrap">
@@ -45,15 +56,21 @@ router.get('/', async (req, res) => {
       <p class="lead">${s.hero_subtitle}</p>
       <div class="actions"><a class="btn lg" href="${DOWNLOAD_URL}">${icon('download')} Download Shark Nexus</a><a class="btn lg ghost" href="/features">Explore Features</a><a class="btn lg ghost" href="${req.user ? '/dashboard' : '/register'}">${req.user ? 'Your Dashboard' : 'Create Account'}</a></div>
       <div class="actions">${mobileButtons()}</div>
-      <div class="hero-mock">${chatMock()}<p class="caption">Illustrative interface preview</p></div>
+      <div class="hero-shot">${shot('chat', { eager: true })}</div>
     </div></section>
     <section><div class="wrap center"><p class="eyebrow">The platform</p><h2>${s.showcase_title}</h2><p class="lead">${s.showcase_intro}</p>
       <div class="grid four">${features.map((f) => html`<article class="card feature reveal"><span class="chip">${icon(f.icon)}</span><h3>${f.title}</h3><p class="muted">${f.summary}</p></article>`)}</div></div></section>
-    ${showcase('messaging', 'Messaging', 'Conversations that keep their shape', 'Channels for the big picture, private messages and group chats for everything else.', ['Replies, reactions and mentions', 'File and clip sharing', 'Custom community emojis'], chatMock())}
-    ${showcase('voice', 'Voice communication', 'Drop in and talk', 'Open voice rooms mean nobody has to schedule a call to hang out.', ['Push-to-talk and voice activity', 'Per-person volume', 'A voice bar that stays with you'], voiceMock(), true)}
-    ${showcase('video', 'Video calls', 'See the play, not just hear about it', 'Video calls and screen sharing for coaching, reviews and watch parties.', ['Share a window or full screen', 'Group video tiles', 'Voice controls in one place'], videoMock())}
-    ${showcase('communities', 'Communities and moderation', 'Run your community your way', 'Roles, permissions and moderation tools keep spaces welcoming as they grow.', ['Granular roles', 'Filters, timeouts and bans', 'A clear record of moderator actions'], modMock(), true)}
-    ${showcase('customisation', 'Customisation', 'Your colours. Your identity.', 'Themes and rich profiles let you look like you, not like everyone else.', ['Accent themes', 'Detailed profiles', 'Notification control'], themeMock())}
+    <section id="play"><div class="wrap center"><p class="eyebrow">New in Shark Nexus</p><h2>More than a place to talk</h2><p class="lead">Worlds to explore, land to build on and games to play, all in the same app and all free.</p>${playCards()}</div></section>
+    ${showcase('sharkworld', 'SharkWorld', 'Meet up in Nexus Plaza', 'A shared 3D plaza where you can see your friends, not just their names.', ['Make your own character', 'Speech bubbles, waves and dances', 'Join a friend wherever they are'], shot('plaza'), true)}
+    ${showcase('sharkland', 'SharkLand', 'Your own plot to build on', 'Put up walls, plant a garden, add a shark statue. Then invite people round.', ['One free plot for everyone', '40 pieces, in any colour', 'Build together with friends'], shot('land'))}
+    ${showcase('sharkcreator', 'SharkCreator', 'Make a course. Dare them to beat it.', 'Place platforms, lifts, lava and spinning bars, test your course, then publish it for everyone.', ['No coding needed', 'Race other people live', 'Best times checked by our server'], shot('creator'), true)}
+    ${showcase('bingo', 'Bingo Hall', 'Eyes down for a full house', 'Proper 90-ball bingo with a caller who knows two little ducks from two fat ladies.', ['Free to join, on PC or phone', 'Every ticket checked for you', 'Prizes sent to your private messages'], shot('bingo'))}
+    ${showcase('sharkgames', 'SharkGames', 'A quick game while you wait', 'Challenge a friend or get matched with someone new, and climb the leaderboards.', ['Chess, checkers and more', 'Ratings and rematches', 'Practise against the computer'], shot('chess'), true)}
+    ${showcase('messaging', 'Messaging', 'Conversations that keep their shape', 'Channels for the big picture, private messages for the rest, and a feed for the things worth showing off.', ['Replies, reactions and mentions', 'File and clip sharing', 'Custom community emojis'], shot('feed'))}
+    ${showcase('voice', 'Voice and video', 'Drop in and talk', 'Open voice rooms mean nobody has to schedule a call to hang out. Turn on your camera or share your screen when you need to.', ['Voice rooms, video calls and stages', 'Share a window or your full screen', 'Push-to-talk and per-person volume'], shot('voice'), true)}
+    ${showcase('communities', 'Communities and moderation', 'Run your community your way', 'Roles, permissions and moderation tools keep spaces welcoming as they grow.', ['Granular roles', 'Filters, timeouts and bans', 'A clear record of moderator actions'], shot('roles'))}
+    ${showcase('customisation', 'Customisation', 'Your colours. Your identity.', 'Themes and rich profiles let you look like you, not like everyone else.', ['Accent themes', 'Detailed profiles', 'Notification control'], shot('theme'), true)}
+    <section id="phones"><div class="wrap center"><p class="eyebrow">On your phone</p><h2>Take it all with you</h2><p class="lead">The same communities, worlds and games on Android and iPhone.</p>${phones()}<div class="actions">${mobileButtons()}</div></div></section>
     <section><div class="wrap center"><p class="eyebrow">Gaming features</p><h2>Built around how you play</h2>
       <div class="grid three">${[['swords', 'Squads and clans', 'Group chats for tonight’s team, communities for the whole clan.'], ['calendar-days', 'Tournaments and events', 'Put scrims, raids and streams on a shared calendar.'], ['bot', 'Bots and automation', 'Hand routine welcomes and reminders to automation.']].map(([i, t, d]) => html`<article class="card feature reveal"><span class="chip">${icon(i)}</span><h3>${t}</h3><p class="muted">${d}</p></article>`)}</div></div></section>
     ${cta(req)}
@@ -65,12 +82,13 @@ router.get('/features', async (req, res) => {
   const features = await q('SELECT * FROM features WHERE published ORDER BY position, id');
   const groups = [...new Set(features.map((f) => f.category))];
   page(req, res, {
-    title: 'Features', description: 'Messaging, voice, video, screen sharing, communities, moderation, bots, themes and more in Shark Nexus.',
+    title: 'Features', description: 'SharkWorld, SharkLand, SharkCreator, bingo and games, with messaging, voice, video, communities and moderation in one app.',
     body: html`${pageHead('Features', 'One platform. Every way to connect.', 'From a quick private message to a thousand-strong gaming community.')}
       <div class="wrap">
-        <nav class="filters" aria-label="Feature categories">${groups.map((g, i) => html`<a href="#g${i}">${g}</a>`)}</nav>
+        <nav class="filters" aria-label="Feature categories"><a href="#play">Play and create</a>${groups.map((g, i) => html`<a href="#g${i}">${g}</a>`)}</nav>
+        <section class="group" id="play"><h2>Play and create</h2>${playCards()}</section>
         ${groups.map((g, i) => html`<section class="group" id="g${i}"><h2>${g}</h2><div class="grid three">${features.filter((f) => f.category === g).map((f) => html`<article class="card feature reveal"><span class="chip">${icon(f.icon)}</span><h3>${f.title}</h3><p class="muted">${f.summary}</p></article>`)}</div></section>`)}
-        <section class="split"><div>${voiceMock()}</div><div>${modMock()}</div></section>
+        <section class="split"><div>${shot('creator-edit')}</div><div>${shot('roles')}</div></section>
       </div>${cta(req)}`,
   });
 });
@@ -83,7 +101,7 @@ router.get('/communities', (req, res) => {
       <div class="wrap">
         <section><div class="grid three">${kinds.map(([i, t, d]) => html`<article class="card feature reveal"><span class="chip">${icon(i)}</span><h3>${t}</h3><p class="muted">${d}</p></article>`)}</div></section>
         <section class="split"><div class="reveal"><h2>Start a community in four steps</h2><ol class="steps">${[['Name it', 'Pick a name, icon and short description.'], ['Shape it', 'Add text channels, voice rooms and your first roles.'], ['Set the rules', 'Turn on moderation tools and choose your moderators.'], ['Invite your crew', 'Share an invite and schedule your first event.']].map(([t, d]) => html`<li><b>${t}</b><span>${d}</span></li>`)}</ol>
-          <div class="actions"><a class="btn" href="/register">Create account</a></div></div><div class="reveal">${modMock()}</div></section>
+          <div class="actions"><a class="btn" href="/register">Create account</a></div></div><div class="reveal">${shot('roles')}</div></section>
       </div>`,
   });
 });
@@ -108,7 +126,7 @@ router.get('/download', async (req, res) => {
             : html`<a class="btn lg block" href="${DOWNLOAD_URL}">${icon('download')} Download for Windows</a>`}
           <h3>Android and iOS</h3>
           <div class="actions">${mobileButtons()}</div>
-        </div><div>${chatMock()}<p class="caption">Illustrative interface preview</p></div></section>
+        </div><div>${shot('chat')}</div></section>
         <section class="split top"><div class="card"><h2>${icon('list-checks')} System requirements</h2>${prose(s.system_requirements)}</div>
           <div class="card"><h2>${icon('package-open')} Installation instructions</h2>${prose(s.install_instructions)}</div></section>
         <section id="release-notes"><h2>Release notes</h2>
