@@ -10,16 +10,23 @@ export const brand = () => html`<a class="brand" href="/" aria-label="Shark Nexu
 
 export const csrfField = (res) => html`<input type="hidden" name="_csrf" value="${res.locals.csrf}">`;
 
+// Only ever render an external link we built or validated as https, never arbitrary text.
+export const safeUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : '');
+
 const NAV = [['/features', 'Features'], ['/communities', 'Communities'], ['/download', 'Download'], ['/help', 'Help'], ['/about', 'About']];
 
 function header(req, res) {
   const cur = (href) => (req.path === href || req.path.startsWith(`${href}/`) ? raw('aria-current="page"') : '');
+  const site = res.locals.site || {};
+  const discord = safeUrl(site.discord_url);
+  const nav = site.services_enabled === '1' ? [...NAV.slice(0, 2), ['/services', 'Services'], ...NAV.slice(2)] : NAV;
   return html`<header class="site-header"><div class="wrap bar">
     ${brand()}
     <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav" aria-label="Open menu">${icon('menu')}</button>
     <nav id="nav" aria-label="Main">
-      <ul>${NAV.map(([h, l]) => html`<li><a href="${h}" ${cur(h)}>${l}</a></li>`)}</ul>
+      <ul>${nav.map(([h, l]) => html`<li><a href="${h}" ${cur(h)}>${l}</a></li>`)}</ul>
       <div class="nav-actions">
+        ${discord ? html`<a class="btn ghost sm" href="${discord}" target="_blank" rel="noopener noreferrer">${icon('message-circle')} Discord</a>` : ''}
         ${req.user
           ? html`${isAdmin(req.user) ? html`<a class="btn ghost sm" href="/admin">${icon('shield')} Admin</a>` : ''}
              <a class="btn sm" href="/dashboard">${icon('layout-dashboard')} Dashboard</a>
@@ -30,16 +37,16 @@ function header(req, res) {
   </div></header>`;
 }
 
-const footer = () => html`<footer class="site-footer"><div class="wrap">
+const footer = (res) => { const discord = safeUrl(res?.locals?.site?.discord_url); return html`<footer class="site-footer"><div class="wrap">
   <div class="foot-grid">
-    <div>${brand()}<p class="muted">The next-generation gaming communication and community platform by Shark Gaming Technologies.</p></div>
+    <div>${brand()}<p class="muted">The next-generation gaming communication and community platform by Shark Gaming Technologies.</p>${discord ? html`<a class="btn ghost sm" href="${discord}" target="_blank" rel="noopener noreferrer">${icon('message-circle')} Join our Discord</a>` : ''}</div>
     <nav aria-label="Product"><h2>Product</h2><a href="/features">Features</a><a href="/download">Download</a><a href="/communities">Communities</a></nav>
     <nav aria-label="Company"><h2>Company</h2><a href="/about">About us</a><a href="/contact">Contact</a><a href="/contact?type=partnerships">Partnerships</a></nav>
     <nav aria-label="Support"><h2>Support</h2><a href="/help">Help Centre</a><a href="/account/tickets">Support tickets</a><a href="/account/settings">Account settings</a></nav>
     <nav aria-label="Legal"><h2>Legal</h2><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Service</a></nav>
   </div>
   <p class="copyright">© ${new Date().getFullYear()} Shark Gaming Technologies. All rights reserved.</p>
-</div></footer>`;
+</div></footer>`; };
 
 export function page(req, res, { title, description, body, noindex, status = 200, side }) {
   const url = baseUrl(req) + req.path;
@@ -74,7 +81,7 @@ ${header(req, res)}
 ${res.locals.announcement ? html`<div class="announce" role="status">${icon('megaphone')} <strong>${res.locals.announcement.title}</strong> <span>${res.locals.announcement.body}</span></div>` : ''}
 ${flash ? html`<div class="wrap"><div class="flash ${flash.type}" role="${flash.type === 'error' ? 'alert' : 'status'}">${icon(flash.type === 'error' ? 'circle-alert' : 'circle-check')} <span>${flash.text}</span></div></div>` : ''}
 <main id="main">${side ? html`<div class="wrap shell">${side}<div class="shell-main">${body}</div></div>` : body}</main>
-${footer()}
+${footer(res)}
 </body></html>`;
   res.status(status).type('html').send(doc.toString());
 }

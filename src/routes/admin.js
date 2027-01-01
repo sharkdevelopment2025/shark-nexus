@@ -23,6 +23,7 @@ const NAV = [
   ['/admin/content', 'Site content', 'file-text', 'content'],
   ['/admin/announcements', 'Announcements', 'megaphone', 'content'],
   ['/admin/features', 'Features', 'sparkles', 'content'],
+  ['/admin/services', 'Services', 'tag', 'content'],
   ['/admin/installers', 'Installers', 'package', 'content'],
   ['/admin/releases', 'Release notes', 'scroll-text', 'content'],
   ['/admin/faqs', 'FAQs', 'circle-help', 'content'],
@@ -362,6 +363,73 @@ for (const [key, r] of Object.entries(RESOURCES)) {
     back(res, `/admin/${key}`, 'success', `Deleted ${r.one}.`);
   });
 }
+
+/* ---------- services / pricing page ---------- */
+const serviceForm = (res, row = {}) => html`<form class="card" method="post" action="/admin/services${row.id ? `/${row.id}` : ''}">${csrfField(res)}
+  ${field('Name', 'name', { value: row.name ?? '', max: 100, required: true })}
+  ${field('Price', 'price', { value: row.price ?? '', max: 60, placeholder: 'e.g. £5, From £10, Free', hint: 'Shown as text, so write it however you like.' })}
+  ${field('Description', 'summary', { rows: 3, value: row.summary ?? '', max: 500 })}
+  ${field('Order', 'position', { type: 'number', value: row.position ?? 0 })}
+  <label class="check"><input type="checkbox" name="published" ${(row.id ? row.published : true) ? 'checked' : ''}> Published</label>
+  <button class="btn">${row.id ? 'Save changes' : 'Create service'}</button></form>`;
+
+router.get('/admin/services', requirePermission('content'), async (req, res) => {
+  const [s, rows] = await Promise.all([getSettings(), q('SELECT * FROM services ORDER BY position, id')]);
+  render(req, res, 'Services', html`<h1>Services page</h1>
+    <p class="muted">Your own services page at <a href="/services">/services</a>. List what you offer and what it costs. Keep it to things that don’t break another game or platform’s rules — accounts that break those rules are the ones that get banned.</p>
+    <form class="card" method="post" action="/admin/services/settings">${csrfField(res)}<h2>Page settings</h2>
+      <label class="check"><input type="checkbox" name="enabled" ${s.services_enabled === '1' ? 'checked' : ''}> Show the Services page and its menu link</label>
+      ${field('Page heading', 'title', { value: s.services_title || 'Our Services', max: 80, required: true })}
+      ${field('Introduction', 'intro', { rows: 3, value: s.services_intro || '', max: 600 })}
+      ${field('Discord invite link', 'discord', { type: 'url', value: s.discord_url || '', max: 300, placeholder: 'https://discord.gg/…', hint: 'Adds a “Join our Discord” button across the site and on this page. Leave blank to hide it.' })}
+      <button class="btn">Save page settings</button></form>
+    <div class="title-row"><h2>Services</h2><a class="btn" href="/admin/services/new">${icon('plus')} New service</a></div>
+    ${table(['Name', 'Price', 'Order', 'State', 'Actions'], rows.map((r) => [r.name, r.price || '—', r.position, badge(r.published ? 'published' : 'draft'),
+      html`<div class="actions left tight"><a class="btn ghost sm" href="/admin/services/${r.id}">Edit</a><form method="post" action="/admin/services/${r.id}/delete" data-confirm="Delete this service?">${csrfField(res)}<button class="btn danger sm">Delete</button></form></div>`]), 'No services yet. Add your first one above.')}`);
+});
+
+router.get('/admin/services/new', requirePermission('content'), (req, res) =>
+  render(req, res, 'New service', html`<p class="crumbs"><a href="/admin/services">Services</a> / New</p><h1>New service</h1>${serviceForm(res)}`));
+
+router.post('/admin/services/settings', requirePermission('content'), async (req, res) => {
+  const enabled = req.body.enabled ? '1' : '0';
+  const title = String(req.body.title || '').trim().slice(0, 80) || 'Our Services';
+  const intro = String(req.body.intro || '').replace(/\r/g, '').trim().slice(0, 600);
+  const discord = String(req.body.discord || '').trim().slice(0, 300);
+  if (discord && !/^https:\/\/[^\s"'<>]+$/.test(discord)) return back(res, '/admin/services', 'error', 'The Discord link must be a full https:// link, or left blank.');
+  for (const [k, v] of [['services_enabled', enabled], ['services_title', title], ['services_intro', intro], ['discord_url', discord]])
+    await q('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=$2', [k, v]);
+  await audit(req, 'services.settings', `enabled=${enabled}${discord ? ', discord set' : ''}`);
+  back(res, '/admin/services', 'success', 'Page settings saved and live.');
+});
+
+router.get('/admin/services/:id', requirePermission('content'), async (req, res, next) => {
+  const row = await one('SELECT * FROM services WHERE id=$1', [id(req)]);
+  if (!row) return next();
+  render(req, res, 'Edit service', html`<p class="crumbs"><a href="/admin/services">Services</a> / Edit</p><h1>Edit service</h1>${serviceForm(res, row)}`);
+});
+
+const saveService = async (req, res, next) => {
+  const name = String(req.body.name || '').trim().slice(0, 100);
+  const price = String(req.body.price || '').trim().slice(0, 60);
+  const summary = String(req.body.summary || '').replace(/\r/g, '').trim().slice(0, 500);
+  const position = Math.max(-9999, Math.min(9999, Number.parseInt(req.body.position, 10) || 0));
+  const publishedV = !!req.body.published;
+  if (!name) return back(res, req.params.id ? `/admin/services/${id(req)}` : '/admin/services/new', 'error', 'Give the service a name.');
+  if (req.params.id) {
+    const row = await one('UPDATE services SET name=$1, price=$2, summary=$3, position=$4, published=$5 WHERE id=$6 RETURNING id', [name, price, summary, position, publishedV, id(req)]);
+    if (!row) return next();
+  } else await q('INSERT INTO services (name, price, summary, position, published) VALUES ($1,$2,$3,$4,$5)', [name, price, summary, position, publishedV]);
+  await audit(req, `services.${req.params.id ? 'update' : 'create'}`, name);
+  back(res, '/admin/services', 'success', `Saved service.`);
+};
+router.post('/admin/services', requirePermission('content'), saveService);
+router.post('/admin/services/:id', requirePermission('content'), saveService);
+router.post('/admin/services/:id/delete', requirePermission('content'), async (req, res) => {
+  const row = await one('DELETE FROM services WHERE id=$1 RETURNING name', [id(req)]);
+  if (row) await audit(req, 'services.delete', row.name);
+  back(res, '/admin/services', 'success', 'Deleted service.');
+});
 
 /* ---------- installers ---------- */
 export const MAX_INSTALLER = Number(process.env.MAX_INSTALLER_MB || 500) * 1024 * 1024;

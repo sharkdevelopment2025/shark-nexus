@@ -61,6 +61,7 @@ app.use(async (req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   req.user = await loadUser(req);
   if (req.method === 'GET') res.locals.announcement = await one('SELECT title, body FROM announcements WHERE published ORDER BY created_at DESC LIMIT 1');
+  if (req.method === 'GET') res.locals.site = Object.fromEntries((await q("SELECT key, value FROM settings WHERE key IN ('discord_url','services_enabled')")).map((r) => [r.key, r.value]));
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const origin = req.get('origin');

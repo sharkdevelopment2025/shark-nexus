@@ -181,6 +181,14 @@ CREATE TABLE IF NOT EXISTS help_articles (
   published boolean NOT NULL DEFAULT true,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS services (
+  id serial PRIMARY KEY,
+  name text NOT NULL,
+  price text NOT NULL DEFAULT '',
+  summary text NOT NULL DEFAULT '',
+  position int NOT NULL DEFAULT 0,
+  published boolean NOT NULL DEFAULT true
+);
 CREATE TABLE IF NOT EXISTS settings (
   key text PRIMARY KEY,
   value text NOT NULL
