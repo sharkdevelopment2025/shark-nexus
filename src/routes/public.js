@@ -109,6 +109,26 @@ router.get('/communities', (req, res) => {
 // there is no pricing page; old links and bookmarks go to the home page
 router.get('/pricing', (_req, res) => res.redirect(302, '/'));
 
+router.get('/services', async (req, res, next) => {
+  const s = await getSettings();
+  if (s.services_enabled !== '1') return next();
+  const [services, discordRaw] = [await q('SELECT * FROM services WHERE published ORDER BY position, id'), s.discord_url || ''];
+  const discord = /^https:\/\/[^\s"'<>]+$/.test(discordRaw) ? discordRaw : '';
+  const joinBtn = discord ? html`<a class="btn" href="${discord}" target="_blank" rel="noopener noreferrer">${icon('message-circle')} Join our Discord</a>` : '';
+  page(req, res, {
+    title: s.services_title || 'Services',
+    description: (s.services_intro || 'Services offered through Shark Nexus.').replace(/[#*-]/g, '').slice(0, 155),
+    body: html`${pageHead('Services', s.services_title || 'Our Services', s.services_intro || '')}
+      <div class="wrap">
+        ${joinBtn ? html`<div class="actions center">${joinBtn}</div>` : ''}
+        ${services.length
+          ? html`<div class="grid three">${services.map((sv) => html`<article class="card feature reveal"><h3>${sv.name}</h3>${sv.price ? html`<p class="svc-price">${sv.price}</p>` : ''}${sv.summary ? html`<p class="muted">${sv.summary}</p>` : ''}</article>`)}</div>`
+          : html`<p class="empty">${icon('tag')} Services will be listed here soon.</p>`}
+        ${joinBtn ? html`<section class="cta"><div class="card glow center"><h2>Questions about any of these?</h2><p class="lead">Hop into our Discord and just ask.</p><div class="actions">${joinBtn}</div></div></section>` : ''}
+      </div>`,
+  });
+});
+
 router.get('/download', async (req, res) => {
   const [s, latest, releases] = await Promise.all([getSettings(), latestDownload(), q('SELECT * FROM releases WHERE published ORDER BY created_at DESC LIMIT 20')]);
   page(req, res, {
@@ -238,7 +258,8 @@ for (const [route, key, title] of [['/privacy', 'privacy_body', 'Privacy Policy'
 router.get('/robots.txt', (req, res) => res.type('text').send(`User-agent: *\nDisallow: /admin\nDisallow: /account\nDisallow: /dashboard\nDisallow: /reset\nSitemap: ${baseUrl(req)}/sitemap.xml\n`));
 router.get('/sitemap.xml', async (req, res) => {
   const slugs = (await q('SELECT slug FROM help_articles WHERE published')).map((a) => `/help/${a.slug}`);
-  const urls = ['/', '/features', '/download', '/about', '/communities', '/help', '/contact', '/privacy', '/terms', ...slugs];
+  const on = await one("SELECT value FROM settings WHERE key='services_enabled'");
+  const urls = ['/', '/features', '/download', '/about', '/communities', '/help', '/contact', '/privacy', '/terms', ...(on?.value === '1' ? ['/services'] : []), ...slugs];
   res.type('xml').send(`<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${baseUrl(req)}${u}</loc></url>`).join('')}</urlset>`);
 });
 router.get('/site.webmanifest', (_req, res) => res.json({ name: 'Shark Nexus', short_name: 'Nexus', start_url: '/', display: 'standalone', background_color: '#07070d', theme_color: '#07070d', icons: [192, 512].map((n) => ({ src: `/img/icon-${n}.png`, sizes: `${n}x${n}`, type: 'image/png' })) }));

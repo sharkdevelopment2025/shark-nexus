@@ -67,7 +67,7 @@ const PASSWORD = 'correct-horse-battery';
 let userId, ticketId;
 
 test('every public page renders', async () => {
-  for (const p of ['/', '/features', '/download', '/about', '/communities', '/help', '/help?q=password', '/contact', '/login', '/register', '/privacy', '/terms', '/sitemap.xml', '/robots.txt', '/site.webmanifest', '/health']) {
+  for (const p of ['/', '/features', '/download', '/about', '/communities', '/services', '/help', '/help?q=password', '/contact', '/login', '/register', '/privacy', '/terms', '/sitemap.xml', '/robots.txt', '/site.webmanifest', '/health']) {
     assert.equal((await anon(p)).status, 200, p);
   }
   for (const p of ['/nope', '/help/nope', '/download/windows/1']) assert.equal((await anon(p)).status, 404, p);
@@ -97,7 +97,7 @@ test('register, login and CSRF protection', async () => {
 });
 
 test('admin pages are enforced on the server', async () => {
-  const pages = ['/admin', '/admin/users', '/admin/codes', '/admin/tickets', '/admin/messages', '/admin/content', '/admin/announcements', '/admin/features', '/admin/installers', '/admin/releases', '/admin/faqs', '/admin/articles', '/admin/admins', '/admin/audit'];
+  const pages = ['/admin', '/admin/users', '/admin/codes', '/admin/tickets', '/admin/messages', '/admin/content', '/admin/announcements', '/admin/features', '/admin/services', '/admin/installers', '/admin/releases', '/admin/faqs', '/admin/articles', '/admin/admins', '/admin/audit'];
   for (const p of pages) {
     assert.equal((await user(p)).status, 403, p);
     assert.equal((await anon(p)).status, 303, p);
@@ -324,4 +324,49 @@ test('suspend, reinstate and admin reset link', async () => {
   assert.equal((await user.post('/login', { email: 'nova2@example.com', password: 'brand-new-password' })).location, '/dashboard');
   assert.ok((await q("SELECT 1 FROM audit_logs WHERE action='user.suspend'")).length);
   assert.match((await owner('/admin/audit')).text, /user\.suspend/);
+});
+
+
+test('services page and the Join our Discord button', async () => {
+  // on by default, empty to start
+  assert.equal((await anon('/services')).status, 200);
+  assert.match((await anon('/')).text, /href="\/services"/, 'the menu links to the page while it is enabled');
+
+  // only a content admin can manage it
+  assert.equal((await user.post('/admin/services', { name: 'x', price: '£1' })).status, 403);
+
+  // add a service and it shows publicly
+  await owner.post('/admin/services', { name: 'Coaching', price: '£10', summary: 'One hour, one-to-one', position: '1', published: 'on' });
+  await owner.post('/admin/services', { name: 'Hidden one', price: '£99' }); // unpublished (no checkbox)
+  const pub = (await anon('/services')).text;
+  assert.match(pub, /Coaching/);
+  assert.match(pub, /£10/);
+  assert.doesNotMatch(pub, /Hidden one/, 'drafts stay private');
+
+  // a bad Discord link is refused and nothing changes
+  await owner.post('/admin/services/settings', { enabled: 'on', title: 'Our Services', intro: 'What we offer', discord: 'javascript:alert(1)' });
+  assert.doesNotMatch((await anon('/')).text, /Join our Discord/);
+
+  // a valid https invite shows the button site-wide and on the page
+  await owner.post('/admin/services/settings', { enabled: 'on', title: 'Our Services', intro: 'What we offer', discord: 'https://discord.gg/example' });
+  assert.match((await anon('/')).text, /discord\.gg\/example/, 'the button appears in the header/footer');
+  assert.match((await anon('/services')).text, /Join our Discord/);
+  assert.match((await anon('/services')).text, /What we offer/);
+
+  // turning it off hides the page and the menu link
+  await owner.post('/admin/services/settings', { enabled: '', title: 'Our Services', intro: '', discord: 'https://discord.gg/example' });
+  assert.equal((await anon('/services')).status, 404);
+  assert.doesNotMatch((await anon('/')).text, /href="\/services"/);
+  // the Discord button is independent of the page toggle
+  assert.match((await anon('/')).text, /discord\.gg\/example/);
+
+  // edit and delete a service
+  const svc = await one("SELECT id FROM services WHERE name='Coaching'");
+  await owner.post(`/admin/services/${svc.id}`, { name: 'Coaching (1 hour)', price: '£12', summary: 'Updated', position: '1', published: 'on' });
+  await owner.post('/admin/services/settings', { enabled: 'on', title: 'Our Services', intro: '', discord: '' });
+  assert.match((await anon('/services')).text, /Coaching \(1 hour\)/);
+  assert.doesNotMatch((await anon('/')).text, /Join our Discord/, 'clearing the link removes the button');
+  await owner.post(`/admin/services/${svc.id}/delete`);
+  assert.doesNotMatch((await anon('/services')).text, /Coaching/);
+  assert.ok((await q("SELECT 1 FROM audit_logs WHERE action='services.settings'")).length);
 });

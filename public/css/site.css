@@ -126,6 +126,7 @@ section{padding-block:clamp(2.2rem,5vw,4.5rem)}
 .tag{position:absolute;top:-12px;right:18px;background:linear-gradient(120deg,var(--magenta),var(--a2));font-size:.72rem;font-weight:700;padding:.2rem .7rem;border-radius:99px;text-transform:uppercase;letter-spacing:.08em}
 .price{font:700 2.5rem Sora,sans-serif;margin-top:.6rem}
 .price span{font:500 .95rem Inter,sans-serif;color:var(--muted);margin-left:.25rem}
+.svc-price{font:800 1.4rem Sora,sans-serif;color:var(--a3);margin:.15rem 0 .55rem}
 .note{color:var(--a3);font-size:.85rem;margin-bottom:1rem}
 .compare th,.compare td{text-align:center}
 .compare tbody th{text-align:left;font-weight:500;text-transform:none;letter-spacing:0;font-size:.92rem;color:var(--text)}

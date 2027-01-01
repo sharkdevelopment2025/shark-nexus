@@ -32,6 +32,10 @@ A communication and community platform where conversations, voice, video and eve
 - Follow the on-screen steps and choose an install location.
 - Launch Shark Nexus and sign in with your account.`,
   contact_note: 'Send us a message and our team will reply by email. Signed-in users can also open a support ticket and follow replies in their dashboard.',
+  services_title: 'Our Services',
+  services_intro: '',
+  services_enabled: '1',
+  discord_url: '',
   privacy_body: `This policy explains how Shark Gaming Technologies ("we") handles personal data on the Shark Nexus website and services.
 
 ## Data we collect
